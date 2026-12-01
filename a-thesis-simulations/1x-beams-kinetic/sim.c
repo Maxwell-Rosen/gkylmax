@@ -166,13 +166,15 @@ create_ctx(void)
   // POA parameters  
   double tau_oap = 0.1;
   double tau_fdp = 15e-6;
-  double tau_fdp_extra = 5*15e-6;
+  // Extend the frame-100 FDP beyond the wall-loss pulse at 60-70 microseconds.
+  int final_fdp_intervals = 10;
+  double tau_fdp_extra = final_fdp_intervals * tau_fdp;
   int num_cycles = 5; // Number of OAP+FDP cycles to run.
   
   // Frame counts for each phase type (specified independently)
   int num_frames_oap = 10;          // Frames per OAP phase
   int num_frames_fdp = 10;          // Frames per FDP phase
-  int num_frames_fdp_extra = 5*10;  // Frames for the extra FDP phase
+  int num_frames_fdp_extra = final_fdp_intervals * num_frames_fdp;
   
   // Whether to evolve the field.
   bool is_static_field_oap = false;
@@ -185,7 +187,7 @@ create_ctx(void)
   enum gkyl_gyrokinetic_fdot_multiplier_type fdot_mult_type_ion_oap = GKYL_GK_FDOT_MULTIPLIER_LOSS_CONE;
   enum gkyl_gyrokinetic_fdot_multiplier_type fdot_mult_type_elc_oap = GKYL_GK_FDOT_MULTIPLIER_LOSS_CONE;
   enum gkyl_gyrokinetic_fdot_multiplier_type fdot_mult_type_ion_fdp = GKYL_GK_FDOT_MULTIPLIER_FIXED_FACTOR_TIMES_OMEGA_MAX;
-  enum gkyl_gyrokinetic_fdot_multiplier_type fdot_mult_type_elc_fdp = GKYL_GK_FDOT_MULTIPLIER_FIXED_DT_OMEGAH;
+  enum gkyl_gyrokinetic_fdot_multiplier_type fdot_mult_type_elc_fdp = GKYL_GK_FDOT_MULTIPLIER_FIXED_FACTOR_TIMES_OMEGA_MAX;
   // Match 1x-beams: alpha(z,v) is this scale times the cellwise
   // FIXED_FACTOR_TIMES_OMEGA_MAX multiplier on collisionless terms only.
   // The shared kinetic phase driver applies that chain to both species.
@@ -205,6 +207,27 @@ create_ctx(void)
 
   struct gk_poa_phase_params *poa_phases = gkyl_calloc(num_phases, sizeof(struct gk_poa_phase_params));
   for (int i=0; i<(num_phases-1)/2; i++) {
+    // FDPs.
+    poa_phases[2*i].phase = GK_POA_FDP;
+    poa_phases[2*i].num_frames = num_frames_fdp;
+    poa_phases[2*i].duration = tau_fdp;
+    poa_phases[2*i].alpha_ion = alpha_fdp;
+    poa_phases[2*i].alpha_elc = alpha_fdp;
+    poa_phases[2*i].fdot_mult_type_ion = fdot_mult_type_ion_fdp;
+    poa_phases[2*i].fdot_mult_type_elc = fdot_mult_type_elc_fdp;
+    poa_phases[2*i].time_dilation_scale_const_ion = time_dilation_scale_const_ion_fdp;
+    poa_phases[2*i].time_dilation_scale_const_elc = time_dilation_scale_const_elc_fdp;
+    poa_phases[2*i].cfl_factor_times_omega_max_ion = cfl_factor_times_omega_max;
+    poa_phases[2*i].cfl_factor_times_omega_max_elc = cfl_factor_times_omega_max;
+    poa_phases[2*i].is_positivity_enabled_ion = is_positivity_enabled_fdp;
+    poa_phases[2*i].is_positivity_enabled_elc = is_positivity_enabled_fdp;
+    poa_phases[2*i].positivity_type_ion = is_positivity_enabled_fdp ? GKYL_GK_POSITIVITY_SHIFT : GKYL_GK_POSITIVITY_NONE;
+    poa_phases[2*i].positivity_type_elc = poa_phases[2*i].positivity_type_ion;
+    poa_phases[2*i].is_static_field = is_static_field_fdp;
+    poa_phases[2*i].collisionless_time_rate_multiplier.num_multipliers = 0;
+    poa_phases[2*i].damping_type = GKYL_GK_DAMPING_LOW_PASS_FILTER;
+    poa_phases[2*i].damping_rate_const = 1/5e-6;
+
     // OAPs.
     poa_phases[2*i+1].phase = GK_POA_OAP;
     poa_phases[2*i+1].num_frames = num_frames_oap;
@@ -231,26 +254,6 @@ create_ctx(void)
       },
     };
     poa_phases[2*i+1].cfl_frac_omegaH = 1e6;
-
-    // FDPs.
-    poa_phases[2*i].phase = GK_POA_FDP;
-    poa_phases[2*i].num_frames = num_frames_fdp;
-    poa_phases[2*i].duration = tau_fdp;
-    poa_phases[2*i].alpha_ion = alpha_fdp;
-    poa_phases[2*i].alpha_elc = alpha_fdp;
-    poa_phases[2*i].fdot_mult_type_ion = fdot_mult_type_ion_fdp;
-    poa_phases[2*i].fdot_mult_type_elc = fdot_mult_type_elc_fdp;
-    poa_phases[2*i].time_dilation_scale_const_ion = time_dilation_scale_const_ion_fdp;
-    poa_phases[2*i].time_dilation_scale_const_elc = time_dilation_scale_const_elc_fdp;
-    poa_phases[2*i].cfl_factor_times_omega_max_ion = cfl_factor_times_omega_max;
-    poa_phases[2*i].is_positivity_enabled_ion = is_positivity_enabled_fdp;
-    poa_phases[2*i].is_positivity_enabled_elc = is_positivity_enabled_fdp;
-    poa_phases[2*i].positivity_type_ion = is_positivity_enabled_fdp ? GKYL_GK_POSITIVITY_SHIFT : GKYL_GK_POSITIVITY_NONE;
-    poa_phases[2*i].positivity_type_elc = poa_phases[2*i].positivity_type_ion;
-    poa_phases[2*i].is_static_field = is_static_field_fdp;
-    poa_phases[2*i].collisionless_time_rate_multiplier.num_multipliers = 0;
-    poa_phases[2*i].damping_type = GKYL_GK_DAMPING_LOW_PASS_FILTER;
-    poa_phases[2*i].damping_rate_const = 1/5e-6;
   }
   // The final stage is an extra, longer FDP.
   poa_phases[num_phases-1].phase = GK_POA_FDP;
@@ -263,6 +266,7 @@ create_ctx(void)
   poa_phases[num_phases-1].time_dilation_scale_const_ion = time_dilation_scale_const_ion_fdp;
   poa_phases[num_phases-1].time_dilation_scale_const_elc = time_dilation_scale_const_elc_fdp;
   poa_phases[num_phases-1].cfl_factor_times_omega_max_ion = cfl_factor_times_omega_max;
+  poa_phases[num_phases-1].cfl_factor_times_omega_max_elc = cfl_factor_times_omega_max;
   poa_phases[num_phases-1].is_positivity_enabled_ion = is_positivity_enabled_fdp;
   poa_phases[num_phases-1].is_positivity_enabled_elc = is_positivity_enabled_fdp;
   poa_phases[num_phases-1].positivity_type_ion = is_positivity_enabled_fdp ? GKYL_GK_POSITIVITY_SHIFT : GKYL_GK_POSITIVITY_NONE;

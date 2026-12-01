@@ -27,6 +27,9 @@ struct gk_poa_phase_params {
 #ifdef GK_POA_ENABLE_COLLISIONLESS_TIME_DILATION
   struct gkyl_gyrokinetic_fdot_multiplier collisionless_time_rate_multiplier; // Boltzmann-electron phase collisionless multipliers; zero count disables them.
 #endif
+#ifdef GK_POA_ENABLE_ORBIT_AVERAGE
+  struct gkyl_gyrokinetic_orbit_average orbit_average; // Ion orbit relaxation and source projection for this phase.
+#endif
   bool is_static_field; // Whether to evolve the field.
   bool is_positivity_enabled, is_positivity_enabled_ion, is_positivity_enabled_elc; // Whether positivity is enabled.
   enum gkyl_gyrokinetic_positivity_type positivity_type, positivity_type_ion, positivity_type_elc; // Type of positivity (defaults to GKYL_GK_POSITIVITY_NONE).
@@ -359,6 +362,10 @@ void run_phase(gkyl_gyrokinetic_app* app, struct gk_mirror_ctx *ctx, double num_
 #endif
   };
 
+#ifdef GK_POA_ENABLE_ORBIT_AVERAGE
+  if (pparams->orbit_average.enabled)
+    collisionless_inp.type = GKYL_GK_COLLISIONLESS_NONE;
+#endif
   struct gkyl_gyrokinetic_fdot_multiplier fdot_mult_inp = {
 #ifdef GK_POA_ENABLE_SECOND_FDOT_MULTIPLIER
     .num_multipliers = pparams->fdot_mult_type_secondary == GKYL_GK_FDOT_MULTIPLIER_NONE ? 1 : 2,
@@ -413,6 +420,10 @@ void run_phase(gkyl_gyrokinetic_app* app, struct gk_mirror_ctx *ctx, double num_
   gkyl_gyrokinetic_app_reset_species_positivity(app, t_curr, "ion", positivity_inp);
   gkyl_gyrokinetic_app_reset_species_damping(app, t_curr, "ion", damping_inp);
   gkyl_gyrokinetic_app_reset_field(app, t_curr, field_inp);
+#ifdef GK_POA_ENABLE_ORBIT_AVERAGE
+  // The first OAP update projects the source in the frozen field. FDP reset restores it.
+  gkyl_gyrokinetic_app_reset_species_orbit_average(app, "ion", pparams->orbit_average);
+#endif
 
   // Compute initial guess of maximum stable time-step.
   double dt = t_end - t_curr;

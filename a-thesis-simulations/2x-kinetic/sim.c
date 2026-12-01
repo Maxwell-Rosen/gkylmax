@@ -8,139 +8,23 @@
 #include <gkyl_fem_poisson_bctype.h>
 #include <gkyl_gyrokinetic.h>
 #include <gkyl_math.h>
+#define GK_POA_ENABLE_COLLISIONLESS_TIME_DILATION
 #include <sim.h>
 
 #include <rt_arg_parse.h>
 
-// Evaluate initial conditions
-// I think ICs should be constructed to match the expander rather than the center
-// as the center is quickly filled in the OAP
-void
-initial_density(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
+// Lift the frame-zero kinetic distributions and stationary sources in (z,vpar,mu)
+// onto each psi surface. Gkeyll converts donor J*f to the target Jacobians.
+#define KINETIC_DONOR "../1x-beams-kinetic/zzim-"
+
+// Use the same radial envelope for the stationary injection and the lifted ICs.
+static void
+radial_dependence(double t, const double *psi_z, double *out, void *ctx)
 {
-  struct gk_mirror_ctx *app = ctx;
-  fout[0] = 1e17;
+  const struct gk_mirror_ctx *app = ctx;
+  double psi = psi_z[0];
+  out[0] = 1.0 - pow(fabs(psi / app->psi_max), 1.5);
 }
-
-void
-initial_upar(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
-{
-  struct gk_mirror_ctx *app = ctx;
-  double z = xn[1];
-  double c_s = 7 * sqrt(app->Te0/app->mi);
-  if (fabs(z) <= app->Z_m)
-  {
-    fout[0] = 0.0;
-  }
-  else
-  {
-    fout[0] = fabs(z) / z * c_s * tanh(4 * (app->Z_max - app->Z_m) * fabs(fabs(z) - app->Z_m));
-  }
-}
-
-void
-eval_zero(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
-{
-  fout[0] = 0.0;
-}
-
-void
-initial_temp_ion(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
-{
-  struct gk_mirror_ctx *app = ctx;
-  fout[0] = app->Ti0/10.0;
-}
-
-void
-initial_temp_elc(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
-{
-  struct gk_mirror_ctx *app = ctx;
-  fout[0] = app->Te0;
-}
-
-void
-eval_temp_elc_source(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
-{
-  struct gk_mirror_ctx *app = ctx;
-  fout[0] = app->Te0/10.0;
-}
-
-void
-eval_f_ion_source(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
-{
-  struct gk_mirror_ctx *app = ctx;
-  double z = xn[1];
-  if (fabs(z) > app->Z_m) { // For tandem mirrors, we just put this in the end cells
-    fout[0] = 1e-20;
-    return;
-  }
-  double psi = xn[0];
-  double psi_max = app->psi_max;
-  double vpar = xn[2];
-  double mu = xn[3];
-  
-  // Read the magnetic field at this location
-  // I don't like this implementation because it's only for mc2p geometries
-  // Should we specify B from the app or read from file? 
-  // If we do it from the app, then we can pass B,φ,B0,φ0.
-  // For demonstration, we don't need any of this and we can do it like this with just B
-  double bvec[3];
-  double xc_in[3] = {app->psi_eval, 0.0, z};
-  bfield_func(t, xc_in, bvec, ctx);
-  double Bmag = sqrt(bvec[0]*bvec[0] + bvec[1]*bvec[1] + bvec[2]*bvec[2]);
-  
-  //Following energy conservation, re-map what vpar would be at the midplane
-  double vpar_midp = sqrt(pow(vpar,2.) + 2*mu*(Bmag - app->Bmag_midp)/app->mi); // Ignore potential for now
-  double vperp = sqrt(2.0 * mu * app->B_p / app->mi); // What magnetic field do we use here?
-
-  double gamma0 = 200;
-  double T_beam = 200 * GKYL_ELEMENTARY_CHARGE;
-  double E_beam = 25000 * GKYL_ELEMENTARY_CHARGE;
-  double v_beam = sqrt(E_beam / app->mi);
-  double sigma_beam = 2*T_beam/app->mi;
-
-  double source = fmax(gamma0 * exp (-1.0 * (pow(fabs(vpar_midp) - v_beam, 2) + 
-                                             pow(vperp - v_beam, 2)) / sigma_beam),1e-20);
-
-  double radial_dependence = 1 - pow(fabs(psi/psi_max),1.5);
-  fout[0] = source * radial_dependence;
-}
-
-void
-eval_f_elc_source(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
-{
-  struct gk_mirror_ctx *app = ctx;
-  double z = xn[1];
-  if (fabs(z) > app->Z_m) { // For tandem mirrors, we just put this in the end cells
-    fout[0] = 1e-20;
-    return;
-  }
-  double vpar = xn[2];
-  double psi = xn[0];
-  double psi_max = app->psi_max;
-  double mu = xn[3];
-  
-  double bvec[3];
-  double xc_in[3] = {app->psi_eval, 0.0, z};
-  bfield_func(t, xc_in, bvec, ctx);
-  double Bmag = sqrt(bvec[0]*bvec[0] + bvec[1]*bvec[1] + bvec[2]*bvec[2]);
-  
-  //Following energy conservation, re-map what vpar would be at the midplane
-  double vpar_midp = sqrt(pow(vpar,2.) + 2*mu*(Bmag - app->Bmag_midp)/app->mi); // Ignore potential for now
-  double vperp = sqrt(2.0 * mu * app->B_p / app->mi); // What magnetic field do we use here?
-
-  double gamma0 = 1797394.0315002014; // Must adjust to match ion source rate for quasi-neutrality
-  double T_beam = 400 * GKYL_ELEMENTARY_CHARGE;
-  double sigma_beam = 2*T_beam/app->mi;
-
-  double vtot2 = pow(vpar_midp,2.) + pow(vperp,2.);
-
-  double source = fmax(gamma0 * sqrt(1/(M_PI*sigma_beam)) * exp (-1.0 * vtot2 / sigma_beam),1e-20);
-
-  double radial_dependence = 1 - pow(fabs(psi/psi_max),1.5);
-  fout[0] = source * radial_dependence;
-}
-
 
 void mapc2p_vel_ion(double t, const double *vc, double* GKYL_RESTRICT vp, void *ctx)
 {
@@ -151,7 +35,14 @@ void mapc2p_vel_ion(double t, const double *vc, double* GKYL_RESTRICT vp, void *
   double cvpar = vc[0], cmu = vc[1];
   double b = 1.4;
   vp[0] = vpar_max_ion*tan(cvpar*b)/tan(b);
-  vp[1] = mu_max_ion*pow(cmu,3);  // Cubic map in mu.
+  double transition=0.2;
+  int power = 3;
+  if (cmu < transition) {
+    vp[1] = mu_max_ion * pow(transition,power-1) * cmu;
+  }
+  else {
+    vp[1] = mu_max_ion*pow(cmu,power);
+  }
 }
 
 void mapc2p_vel_elc(double t, const double *vc, double* GKYL_RESTRICT vp, void *ctx)
@@ -162,7 +53,7 @@ void mapc2p_vel_elc(double t, const double *vc, double* GKYL_RESTRICT vp, void *
   double cvpar = vc[0], cmu = vc[1];
   double b = 1.4;
   vp[0] = vpar_max_elc*tan(cvpar*b)/tan(b);
-  vp[1] = mu_max_elc*pow(cmu,1.5);  // Cubic map in mu.
+  vp[1] = mu_max_elc*pow(cmu,1.5);
 }
 
 struct gk_mirror_ctx
@@ -198,26 +89,18 @@ create_ctx(void)
   // Thermal speeds.
   double vti = sqrt(Ti0 / mi);
   double vte = sqrt(Te0 / me);
-  double c_s = sqrt(Te0 / mi);
 
   // Grid parameters
   double vpar_max_ion = 16 * vti;
   double mu_max_ion = mi * pow(3. * vti, 2.) / (2. * B_p);
   double vpar_max_elc = 16 * vte;
   double mu_max_elc = me * pow(4. * vte, 2.) / (2. * B_p);
-
-  int Nz = 400;
   int Npsi = 4;
+  int Nz = 400;
   int Nvpar = 64;
   int Nmu = 32;
   int Nvpar_elc = 64;
   int Nmu_elc = 32;
-
-  // ES GK field parameters
-  double omega_ci = eV * B_p / mi;
-  double rho_s = c_s / omega_ci;
-  double kperpRhos = 0.1;
-  double kperp = kperpRhos / rho_s;
 
   // Geometry parameters.
   double RatZeq0 = 0.10; // Radius of the field line at Z=0.
@@ -228,15 +111,17 @@ create_ctx(void)
   double Z_m = 0.98;
 
   // POA parameters  
-  double tau_oap = 0.1;  // Duration of each phase.
+  double tau_oap = 0.1;
   double tau_fdp = 15e-6;
-  double tau_fdp_extra = 4*15e-6;
+  // Extend the frame-100 FDP beyond the wall-loss pulse at 60-70 microseconds.
+  int final_fdp_intervals = 10;
+  double tau_fdp_extra = final_fdp_intervals * tau_fdp;
   int num_cycles = 5; // Number of OAP+FDP cycles to run.
   
   // Frame counts for each phase type (specified independently)
-  int num_frames_oap = 10;        // Frames per OAP phase
-  int num_frames_fdp = 10;        // Frames per FDP phase
-  int num_frames_fdp_extra = 4*10;  // Frames for the extra FDP phase
+  int num_frames_oap = 10;          // Frames per OAP phase
+  int num_frames_fdp = 10;          // Frames per FDP phase
+  int num_frames_fdp_extra = final_fdp_intervals * num_frames_fdp;
   
   // Whether to evolve the field.
   bool is_static_field_oap = false;
@@ -248,73 +133,79 @@ create_ctx(void)
   // Type of df/dt multipler.
   enum gkyl_gyrokinetic_fdot_multiplier_type fdot_mult_type_ion_oap = GKYL_GK_FDOT_MULTIPLIER_LOSS_CONE;
   enum gkyl_gyrokinetic_fdot_multiplier_type fdot_mult_type_elc_oap = GKYL_GK_FDOT_MULTIPLIER_LOSS_CONE;
-  enum gkyl_gyrokinetic_fdot_multiplier_type fdot_mult_type_ion_fdp = GKYL_GK_FDOT_MULTIPLIER_DT_SET_BY_SPECIES;
-  enum gkyl_gyrokinetic_fdot_multiplier_type fdot_mult_type_elc_fdp = GKYL_GK_FDOT_MULTIPLIER_FIXED_DT_OMEGAH;
-  // Boltzmann electrons have dt_OAP = 2e-6 s, dt_FDP = 5e-10 s.
-  double alpha_ion_oap = 2e-5;  // Factor multiplying collisionless terms.
-  double alpha_elc_oap = 2e-5;
+  enum gkyl_gyrokinetic_fdot_multiplier_type fdot_mult_type_ion_fdp = GKYL_GK_FDOT_MULTIPLIER_FIXED_FACTOR_TIMES_OMEGA_MAX;
+  enum gkyl_gyrokinetic_fdot_multiplier_type fdot_mult_type_elc_fdp = GKYL_GK_FDOT_MULTIPLIER_FIXED_FACTOR_TIMES_OMEGA_MAX;
+  // Match 1x-beams: alpha(z,v) is this scale times the cellwise
+  // FIXED_FACTOR_TIMES_OMEGA_MAX multiplier on collisionless terms only.
+  // The shared kinetic phase driver applies that chain to both species.
+  double alpha_oap = 1e-3;
   double alpha_fdp = 1.0;
   double time_dilation_scale_const_ion_oap = 1;
-  double time_dilation_scale_const_elc_oap = 0.002;
+  double time_dilation_scale_const_elc_oap = 0.0012;
   double time_dilation_scale_const_ion_fdp = 1;
-  double time_dilation_scale_const_elc_fdp = 0.05;
+  double time_dilation_scale_const_elc_fdp = 1./60.;
+  double cfl_factor_times_omega_max = 1/10.0; // CFL factor for fixed factor times omega max multiplier.
 
-  // Calculate phase structure
+  // Relax the lifted kinetic state in an FDP before the first 2x OAP.
+  // Keep the continuation schedule (FDP, OAP) x 5, then an extra FDP.
   double t_end = (tau_oap + tau_fdp)*num_cycles + tau_fdp_extra;
-  double tau_pair = tau_oap+tau_fdp; // Duration of an OAP+FDP pair.
   int num_phases = 2*num_cycles + 1;
   int num_frames = num_cycles * (num_frames_oap + num_frames_fdp) + num_frames_fdp_extra;
 
   struct gk_poa_phase_params *poa_phases = gkyl_calloc(num_phases, sizeof(struct gk_poa_phase_params));
   for (int i=0; i<(num_phases-1)/2; i++) {
-    // OAPs.
-    poa_phases[2*i].phase = GK_POA_OAP;
-    poa_phases[2*i].num_frames = num_frames_oap;
-    poa_phases[2*i].duration = tau_oap;
-    poa_phases[2*i].alpha_ion = alpha_ion_oap;
-    poa_phases[2*i].alpha_elc = alpha_elc_oap;
-    poa_phases[2*i].fdot_mult_type_ion = fdot_mult_type_ion_oap;
-    poa_phases[2*i].fdot_mult_type_elc = fdot_mult_type_elc_oap;
-    poa_phases[2*i].time_dilation_scale_const_ion = time_dilation_scale_const_ion_oap;
-    poa_phases[2*i].time_dilation_scale_const_elc = time_dilation_scale_const_elc_oap;
-    poa_phases[2*i].is_positivity_enabled = is_positivity_enabled_oap;
-    poa_phases[2*i].is_static_field = is_static_field_oap;
-    poa_phases[2*i].damping_type = GKYL_GK_DAMPING_NONE;
-    poa_phases[2*i].cfl_frac_omegaH = 1000;
-
-
     // FDPs.
-    poa_phases[2*i+1].phase = GK_POA_FDP;
-    poa_phases[2*i+1].num_frames = num_frames_fdp;
-    poa_phases[2*i+1].duration = tau_fdp;
-    poa_phases[2*i+1].alpha_ion = alpha_fdp;
-    poa_phases[2*i+1].alpha_elc = alpha_fdp;
-    poa_phases[2*i+1].fdot_mult_type_ion = fdot_mult_type_ion_fdp;
-    poa_phases[2*i+1].fdot_mult_type_elc = fdot_mult_type_elc_fdp;
-    poa_phases[2*i+1].time_dilation_scale_const_ion = time_dilation_scale_const_ion_fdp;
-    poa_phases[2*i+1].time_dilation_scale_const_elc = time_dilation_scale_const_elc_fdp;
-    poa_phases[2*i+1].is_positivity_enabled = is_positivity_enabled_fdp;
-    poa_phases[2*i+1].is_static_field = is_static_field_fdp;
-    poa_phases[2*i+1].damping_type = GKYL_GK_DAMPING_LOW_PASS_FILTER;
-    poa_phases[2*i+1].damping_rate_const = 1/5e-6;
+    poa_phases[2*i].phase = GK_POA_FDP;
+    poa_phases[2*i].num_frames = num_frames_fdp;
+    poa_phases[2*i].duration = tau_fdp;
+    poa_phases[2*i].alpha_ion = alpha_fdp;
+    poa_phases[2*i].alpha_elc = alpha_fdp;
+    poa_phases[2*i].fdot_mult_type_ion = fdot_mult_type_ion_fdp;
+    poa_phases[2*i].fdot_mult_type_elc = fdot_mult_type_elc_fdp;
+    poa_phases[2*i].time_dilation_scale_const_ion = time_dilation_scale_const_ion_fdp;
+    poa_phases[2*i].time_dilation_scale_const_elc = time_dilation_scale_const_elc_fdp;
+    poa_phases[2*i].cfl_factor_times_omega_max_ion = cfl_factor_times_omega_max;
+    poa_phases[2*i].cfl_factor_times_omega_max_elc = cfl_factor_times_omega_max;
+    poa_phases[2*i].is_positivity_enabled_ion = is_positivity_enabled_fdp;
+    poa_phases[2*i].is_positivity_enabled_elc = is_positivity_enabled_fdp;
+    poa_phases[2*i].positivity_type_ion = is_positivity_enabled_fdp ? GKYL_GK_POSITIVITY_SHIFT : GKYL_GK_POSITIVITY_NONE;
+    poa_phases[2*i].positivity_type_elc = poa_phases[2*i].positivity_type_ion;
+    poa_phases[2*i].is_static_field = is_static_field_fdp;
+    poa_phases[2*i].collisionless_time_rate_multiplier.num_multipliers = 0;
+    poa_phases[2*i].damping_type = GKYL_GK_DAMPING_LOW_PASS_FILTER;
+    poa_phases[2*i].damping_rate_const = 1/5e-6;
 
-    poa_phases[2*i+1].cfl_frac_omegaH = 1.7;
+    // OAPs.
+    poa_phases[2*i+1].phase = GK_POA_OAP;
+    poa_phases[2*i+1].num_frames = num_frames_oap;
+    poa_phases[2*i+1].duration = tau_oap;
+    poa_phases[2*i+1].alpha_ion = alpha_oap;
+    poa_phases[2*i+1].alpha_elc = alpha_oap;
+    poa_phases[2*i+1].fdot_mult_type_ion = fdot_mult_type_ion_oap;
+    poa_phases[2*i+1].fdot_mult_type_elc = fdot_mult_type_elc_oap;
+    poa_phases[2*i+1].time_dilation_scale_const_ion = time_dilation_scale_const_ion_oap;
+    poa_phases[2*i+1].time_dilation_scale_const_elc = time_dilation_scale_const_elc_oap;
+    poa_phases[2*i+1].is_positivity_enabled_ion = is_positivity_enabled_oap;
+    poa_phases[2*i+1].is_positivity_enabled_elc = is_positivity_enabled_oap;
+    poa_phases[2*i+1].positivity_type_ion = is_positivity_enabled_oap ? GKYL_GK_POSITIVITY_SHIFT : GKYL_GK_POSITIVITY_NONE;
+    poa_phases[2*i+1].positivity_type_elc = poa_phases[2*i+1].positivity_type_ion;
+    poa_phases[2*i+1].is_static_field = is_static_field_oap;
+    poa_phases[2*i+1].damping_type = GKYL_GK_DAMPING_NONE;
+    poa_phases[2*i+1].collisionless_time_rate_multiplier = (struct gkyl_gyrokinetic_fdot_multiplier) {
+      .num_multipliers = 1,
+      .multiplier[0] = {
+        .type = GKYL_GK_FDOT_MULTIPLIER_FIXED_FACTOR_TIMES_OMEGA_MAX,
+        .cellwise_const = true,
+        .cfl_factor_times_omega_max = cfl_factor_times_omega_max,
+        .write_diagnostics = true,
+      },
+    };
+    poa_phases[2*i+1].cfl_frac_omegaH = 1e6;
   }
   // The final stage is an extra, longer FDP.
-  poa_phases[num_phases-1].phase = GK_POA_FDP;
+  poa_phases[num_phases-1] = poa_phases[0];
   poa_phases[num_phases-1].num_frames = num_frames_fdp_extra;
   poa_phases[num_phases-1].duration = tau_fdp_extra;
-  poa_phases[num_phases-1].alpha_ion = alpha_fdp;
-  poa_phases[num_phases-1].alpha_elc = alpha_fdp;
-  poa_phases[num_phases-1].fdot_mult_type_ion = fdot_mult_type_ion_fdp;
-  poa_phases[num_phases-1].fdot_mult_type_elc = fdot_mult_type_elc_fdp;
-  poa_phases[num_phases-1].time_dilation_scale_const_ion = time_dilation_scale_const_ion_fdp;
-  poa_phases[num_phases-1].time_dilation_scale_const_elc = time_dilation_scale_const_elc_fdp;
-  poa_phases[num_phases-1].is_positivity_enabled = is_positivity_enabled_fdp;
-  poa_phases[num_phases-1].is_static_field = is_static_field_fdp;
-  poa_phases[num_phases-1].damping_type = GKYL_GK_DAMPING_LOW_PASS_FILTER;
-  poa_phases[num_phases-1].damping_rate_const = 1/5e-6;
-  poa_phases[num_phases-1].cfl_frac_omegaH = 1.7;
 
   double write_phase_freq = 1; // Frequency of writing phase-space diagnostics (as a fraction of num_frames).
   double int_diag_calc_freq = 100; // Frequency of calculating integrated diagnostics (as a factor of num_frames).
@@ -325,7 +216,6 @@ create_ctx(void)
     .cdim = cdim,
     .vdim = vdim,
     .poly_order = poly_order,
-
     .mi = mi,
     .qi = qi,
     .me = me,
@@ -336,7 +226,6 @@ create_ctx(void)
     .beta = beta,
     .tau = tau,
     .Ti0 = Ti0,
-
     .nuFrac = nuFrac,
     .logLambdaIon = logLambdaIon,
     .nuIon = nuIon,
@@ -347,18 +236,13 @@ create_ctx(void)
     .mu_max_ion = mu_max_ion,
     .vpar_max_elc = vpar_max_elc,
     .mu_max_elc = mu_max_elc,
-
     .Npsi = Npsi,
     .Nz = Nz,
     .Nvpar = Nvpar,
     .Nmu = Nmu,
     .Nvpar_elc = Nvpar_elc,
     .Nmu_elc = Nmu_elc,
-    .kperp = kperp,
     .cells = {Npsi, Nz, Nvpar, Nmu},
-    .Z_min = Z_min,
-    .Z_max = Z_max,
-
     .t_end = t_end,
     .num_frames = num_frames,
     .num_phases = num_phases,
@@ -376,9 +260,9 @@ create_ctx(void)
   };
   
   // Populate a couple more values in the context.
-  ctx.psi_max = psi_RZ(ctx.RatZeq0, 0.0, &ctx);
   ctx.psi_min = psi_RZ(ctx.RatZeq0 * 0.1, 0.0, &ctx);
-  ctx.psi_eval = (ctx.psi_max + ctx.psi_min) / 2.0;
+  ctx.psi_max = psi_RZ(ctx.RatZeq0, 0.0, &ctx);
+  ctx.psi_eval = ctx.psi_max; // Reference field line used by both beam sources.
 
   // Calculate magnetic field magnitude at midplane (Z=0)
   double bvec[3];
@@ -429,6 +313,8 @@ int main(int argc, char **argv)
   // Construct communicator for use in app.
   struct gkyl_comm *comm = gkyl_gyrokinetic_comms_new(app_args.use_mpi, app_args.use_gpu, stderr);
 
+  const struct gk_poa_phase_params *initial_phase = &ctx.poa_phases[0];
+
   struct gkyl_gyrokinetic_species ion = {
     .name = "ion",
     .charge = ctx.qi,
@@ -438,71 +324,67 @@ int main(int argc, char **argv)
     .upper = { 1.0, 1.0},
     .cells = { cells_v[0], cells_v[1]},
     .polarization_density = ctx.n0,
-    // .scale_with_polarization = true,
-
-    // .projection = {
-    //   .proj_id = GKYL_PROJ_MAXWELLIAN_PRIM,
-    //   .density = initial_density,
-    //   .ctx_density = &ctx,
-    //   .upar = initial_upar,
-    //   .ctx_upar = &ctx,
-    //   .temp = initial_temp_ion,
-    //   .ctx_temp = &ctx,
-    // },
-    .init_from_file = {
-      .type = GKYL_IC_IMPORT_F,
-      .file_name = "ic-2x/gk_lorentzian_mirror-ion_0.gkyl",
-    },
 
     .mapc2p = {
       .mapping = mapc2p_vel_ion,
       .ctx = &ctx,
     },
 
-    .collisionless = {
-      .type = GKYL_GK_COLLISIONLESS_ES,
-      .scale_factor = 1.0, // Will be replaced below.
-      .write_diagnostics = true,
+    .init_from_file = {
+      .type = GKYL_IC_IMPORT_AF,
+      .conf_scale = radial_dependence,
+      .conf_scale_ctx = &ctx,
+      .file_name = KINETIC_DONOR "ion_0.gkyl",
+      .jacobtot_inv_file_name = KINETIC_DONOR "geo_int_jacobtot_inv.gkyl",
+      .jacobvel_file_name = KINETIC_DONOR "ion_jacobvel.gkyl",
     },
 
-    .time_rate_multiplier = {
-      .num_multipliers = 1,
-      .multiplier[0] = {
-        .type = GKYL_GK_FDOT_MULTIPLIER_LOSS_CONE,
-        .cellwise_const = true,
-        .write_diagnostics = true,
-      },
+    .collisionless = {
+      .type = GKYL_GK_COLLISIONLESS_ES,
+      .scale_factor = initial_phase->alpha_ion,
+      .time_rate_multiplier = initial_phase->collisionless_time_rate_multiplier,
+      .write_diagnostics = true,
     },
 
     .collisions = {
       .collision_id = GKYL_LBO_COLLISIONS,
       .den_ref = ctx.n0,
       .temp_ref = ctx.Ti0,
-      .write_diagnostics = true,
       .num_cross_collisions = 1,
       .collide_with = { "elc" },
+      .write_diagnostics = true,
+    },
+
+    .time_rate_multiplier = {
+      .num_multipliers = 1,
+      .multiplier[0] = {
+        .type = initial_phase->fdot_mult_type_ion,
+        .cellwise_const = true,
+        .write_diagnostics = true,
+        .cfl_factor_times_omega_max = initial_phase->cfl_factor_times_omega_max_ion,
+        .time_dilation_scale_const = initial_phase->time_dilation_scale_const_ion,
+      },
     },
 
     .source = {
-      .source_id = GKYL_PROJ_SOURCE,
+      // Stationary 25 keV beam (200 eV spread) from the reference run.
+      .source_id = GKYL_SOURCE_FROMFILE,
       .num_sources = 1,
-      .projection[0] = {
-        .proj_id = GKYL_PROJ_FUNC,
-        .func = eval_f_ion_source,
-        .ctx_func = &ctx,
+      .source_import[0] = {
+        .type = GKYL_IC_IMPORT_AF,
+        .conf_scale = radial_dependence,
+        .conf_scale_ctx = &ctx,
+        .file_name = KINETIC_DONOR "ion_source_0.gkyl",
+        .jacobtot_inv_file_name = KINETIC_DONOR "geo_int_jacobtot_inv.gkyl",
+        .jacobvel_file_name = KINETIC_DONOR "ion_jacobvel.gkyl",
       },
-      // .source_import[0] = {
-      //   .type = GKYL_IC_IMPORT_F,
-      //   .file_name = "2x-ic/gk_lorentzian_mirror-ion_source_0.gkyl",
-      // },
       .diagnostics = {
-        .num_diag_moments = 6,
-        .diag_moments = { GKYL_F_MOMENT_M0, GKYL_F_MOMENT_M1, GKYL_F_MOMENT_M2, GKYL_F_MOMENT_M2PAR, GKYL_F_MOMENT_M2PERP, GKYL_F_MOMENT_BIMAXWELLIAN},
+        .num_diag_moments = 7,
+        .diag_moments = { GKYL_F_MOMENT_M0, GKYL_F_MOMENT_M1, GKYL_F_MOMENT_M2, GKYL_F_MOMENT_M2PAR, GKYL_F_MOMENT_M2PERP, GKYL_F_MOMENT_HAMILTONIAN, GKYL_F_MOMENT_BIMAXWELLIAN},
         .num_integrated_diag_moments = 1,
-        .integrated_diag_moments = { GKYL_F_MOMENT_M0M1M2PARM2PERP },
+        .integrated_diag_moments = { GKYL_F_MOMENT_HAMILTONIAN },
       },
     },
-
     .positivity = {
       .type = GKYL_GK_POSITIVITY_SHIFT,
       .write_diagnostics = true,
@@ -516,21 +398,26 @@ int main(int argc, char **argv)
     },
 
     .write_omega_cfl = true,
+    .omegaH_dt_diagnostic = true,
     .num_diag_moments = 8,
     .diag_moments = {GKYL_F_MOMENT_BIMAXWELLIAN, GKYL_F_MOMENT_M0, GKYL_F_MOMENT_M1, GKYL_F_MOMENT_M2, GKYL_F_MOMENT_M2PAR, GKYL_F_MOMENT_M2PERP, GKYL_F_MOMENT_M3PAR, GKYL_F_MOMENT_M3PERP },
     .num_integrated_diag_moments = 1,
-    .integrated_diag_moments = { GKYL_F_MOMENT_M0M1M2PARM2PERP },
-    .num_time_rate_diagnostics = 3,
+    .integrated_diag_moments = { GKYL_F_MOMENT_HAMILTONIAN },
+    .num_time_rate_diagnostics = 5,
     .time_rate_diagnostics = {
       GKYL_GK_TIME_RATE_DIAGNOSTIC_FDOT_INTEGRATED_MOMENTS,
       GKYL_GK_TIME_RATE_DIAGNOSTIC_FDOT_ABS_INTEGRATED_MOMENTS,
+      GKYL_GK_TIME_RATE_DIAGNOSTIC_FDOT_MOMENTS,
+      GKYL_GK_TIME_RATE_DIAGNOSTIC_FDOT_ABS_MOMENTS,
       GKYL_GK_TIME_RATE_DIAGNOSTIC_FDOT,
     },
+
     .boundary_flux_diagnostics = {
       .num_integrated_diag_moments = 1,
-      .integrated_diag_moments = { GKYL_F_MOMENT_M0M1M2PARM2PERP},
+      .integrated_diag_moments = { GKYL_F_MOMENT_HAMILTONIAN},
     },
   };
+
 
   struct gkyl_gyrokinetic_species elc = {
     .name = "elc",
@@ -548,23 +435,18 @@ int main(int argc, char **argv)
     },
 
     .init_from_file = {
-      .type = GKYL_IC_IMPORT_F,
-      .file_name = "ic-2x/gk_lorentzian_mirror-elc_0.gkyl",
+      .type = GKYL_IC_IMPORT_AF,
+      .conf_scale = radial_dependence,
+      .conf_scale_ctx = &ctx,
+      .file_name = KINETIC_DONOR "elc_0.gkyl",
+      .jacobtot_inv_file_name = KINETIC_DONOR "geo_int_jacobtot_inv.gkyl",
+      .jacobvel_file_name = KINETIC_DONOR "elc_jacobvel.gkyl",
     },
-
-    // .projection = {
-    //   .proj_id = GKYL_PROJ_MAXWELLIAN_PRIM,
-    //   .density = initial_density,
-    //   .ctx_density = &ctx,
-    //   .upar = initial_upar,
-    //   .ctx_upar = &ctx,
-    //   .temp = initial_temp_elc,
-    //   .ctx_temp = &ctx,
-    // },
 
     .collisionless = {
       .type = GKYL_GK_COLLISIONLESS_ES,
-      .scale_factor = 1.0,
+      .scale_factor = initial_phase->alpha_elc,
+      .time_rate_multiplier = initial_phase->collisionless_time_rate_multiplier,
       .write_diagnostics = true,
     },
 
@@ -572,7 +454,6 @@ int main(int argc, char **argv)
       .collision_id = GKYL_LBO_COLLISIONS,
       .den_ref = ctx.n0,
       .temp_ref = ctx.Te0,
-      .nu_frac = 0.2641020164,
       .num_cross_collisions = 1,
       .collide_with = { "ion" },
       .write_diagnostics = true,
@@ -581,28 +462,25 @@ int main(int argc, char **argv)
     .time_rate_multiplier = {
       .num_multipliers = 1,
       .multiplier[0] = {
-        .type = GKYL_GK_FDOT_MULTIPLIER_FIXED_DT_OMEGAH,
+        .type = initial_phase->fdot_mult_type_elc,
         .cellwise_const = true,
         .write_diagnostics = true,
-        .time_dilation_scale_const = 0.1,
+        .cfl_factor_times_omega_max = initial_phase->cfl_factor_times_omega_max_elc,
+        .time_dilation_scale_const = initial_phase->time_dilation_scale_const_elc,
       },
     },
 
     .source = {
-      .source_id = GKYL_PROJ_SOURCE,
+      .source_id = GKYL_SOURCE_FROMFILE,
       .num_sources = 1,
-      .projection[0] = {
-        .proj_id = GKYL_PROJ_MAXWELLIAN_PRIM,
-        .density_import = {
-          .type = GKYL_IC_IMPORT_F,
-          .file_name = "ic-2x/gk_lorentzian_mirror-ion_source_M0_0.gkyl",
-        },
-        .upar = eval_zero,
-        .ctx_upar = &ctx,
-        .temp = eval_temp_elc_source,
-        .ctx_temp = &ctx,
+      .source_import[0] = {
+        .type = GKYL_IC_IMPORT_AF,
+        .conf_scale = radial_dependence,
+        .conf_scale_ctx = &ctx,
+        .file_name = KINETIC_DONOR "elc_source_0.gkyl",
+        .jacobtot_inv_file_name = KINETIC_DONOR "geo_int_jacobtot_inv.gkyl",
+        .jacobvel_file_name = KINETIC_DONOR "elc_jacobvel.gkyl",
       },
-
       .diagnostics = {
         .num_diag_moments = 6,
         .diag_moments = { GKYL_F_MOMENT_M0, GKYL_F_MOMENT_M1, GKYL_F_MOMENT_M2, GKYL_F_MOMENT_M2PAR, GKYL_F_MOMENT_M2PERP, GKYL_F_MOMENT_HAMILTONIAN},
@@ -624,50 +502,52 @@ int main(int argc, char **argv)
     },
 
     .write_omega_cfl = true,
+    .omegaH_dt_diagnostic = true,
     .num_diag_moments = 8,
     .diag_moments = {GKYL_F_MOMENT_BIMAXWELLIAN, GKYL_F_MOMENT_M0, GKYL_F_MOMENT_M1, GKYL_F_MOMENT_M2, GKYL_F_MOMENT_M2PAR, GKYL_F_MOMENT_M2PERP, GKYL_F_MOMENT_M3PAR, GKYL_F_MOMENT_M3PERP },
     .num_integrated_diag_moments = 1,
-    .integrated_diag_moments = { GKYL_F_MOMENT_M0M1M2PARM2PERP },
-    .num_time_rate_diagnostics = 3,
+    .integrated_diag_moments = { GKYL_F_MOMENT_HAMILTONIAN },
+    .num_time_rate_diagnostics = 5,
     .time_rate_diagnostics = {
       GKYL_GK_TIME_RATE_DIAGNOSTIC_FDOT_INTEGRATED_MOMENTS,
       GKYL_GK_TIME_RATE_DIAGNOSTIC_FDOT_ABS_INTEGRATED_MOMENTS,
+      GKYL_GK_TIME_RATE_DIAGNOSTIC_FDOT_MOMENTS,
+      GKYL_GK_TIME_RATE_DIAGNOSTIC_FDOT_ABS_MOMENTS,
       GKYL_GK_TIME_RATE_DIAGNOSTIC_FDOT,
     },
+
     .boundary_flux_diagnostics = {
       .num_integrated_diag_moments = 1,
-      .integrated_diag_moments = { GKYL_F_MOMENT_M0M1M2PARM2PERP},
+      .integrated_diag_moments = { GKYL_F_MOMENT_HAMILTONIAN},
     },
   };
 
+  // Solve the 2x polarization equation from the lifted charge at t=0.
+  // The grounded outer wall sets the potential on each axial slice.
   struct gkyl_gyrokinetic_field field = {
     .polarization_bmag = ctx.B_p,
-    .kperpSq = pow(ctx.kperp, 2.),
-    .is_static = false,
+    .is_static = initial_phase->is_static_field,
+    .time_rate_diagnostics = true,
     .poisson_bcs = {
       { .dir = 0, .edge = GKYL_LOWER_EDGE, .type = GKYL_BC_GK_FIELD_NEUMANN, .value = {0.0} },
       { .dir = 0, .edge = GKYL_UPPER_EDGE, .type = GKYL_BC_GK_FIELD_DIRICHLET, .value = {0.0} },
     },
-    // .polarization_potential_init_from_file = {
-    //   .type = GKYL_IC_IMPORT_F,
-    //   .file_name = "initial-condition/gk_lorentzian_mirror-field_75.gkyl",
-    // }
   };
 
   struct gkyl_mirror_geo_grid_inp grid_inp = {
-    .filename_psi = "/scratch/gpfs/CSD/mr1884/gkylmax/generate_efit/lorentzian_R32.geqdsk_psi.gkyl", // psi file to use
+    .filename_psi = "../../generate_efit/lorentzian_R32.geqdsk_psi.gkyl", // psi file to use
     .rclose = 0.2, // closest R to region of interest
     .zmin = -2.5,  // Z of lower boundary
     .zmax =  2.5,  // Z of upper boundary
     .include_axis = false, // Include R=0 axis in grid
-    .fl_coord = GKYL_GEOMETRY_MIRROR_GRID_GEN_SQRT_PSI_CART_Z, // coordinate system for psi grid
+    .fl_coord = GKYL_GEOMETRY_MIRROR_GRID_GEN_PSI_CART_Z, // coordinate system for psi grid
   };
 
   struct gkyl_gk app_inp = {  // GK app
-    .name = "gk_lorentzian_mirror",
+    .name = "zzim",
     .cdim = ctx.cdim,
-    .upper = {ctx.psi_max, ctx.Z_max},
     .lower = {ctx.psi_min, ctx.Z_min},
+    .upper = {ctx.psi_max, ctx.Z_max},
     .cells = { cells_x[0], cells_x[1] },
     .poly_order = ctx.poly_order,
     .basis_type = app_args.basis_type,
@@ -678,10 +558,11 @@ int main(int argc, char **argv)
       .mirror_grid_info = grid_inp,
       .position_map_info = {
         .id = GKYL_PMAP_CONSTANT_DB_NUMERIC,
-        .map_strength = 0.5,
-        .maximum_slope_at_min_B = 2,
+        .map_strength = 1.0,
+        .maximum_slope_at_min_B = 4,
+        .maximum_slope_at_max_B = 4,
         .gaussian_std = 0.25,
-        .gaussian_max_integration_width = 0.5,
+        .gaussian_max_integration_width = 1.0,
       },
     },
 
@@ -700,8 +581,8 @@ int main(int argc, char **argv)
     },
   };
 
-  bool is_kinetic = true;
-  run_poa_simulation(app_inp, ctx, app_args, is_kinetic);
+  bool is_kinetic_elc = true;
+  run_poa_simulation(app_inp, ctx, app_args, is_kinetic_elc);
 
   gkyl_gyrokinetic_comms_release(comm);
   release_ctx(&ctx);

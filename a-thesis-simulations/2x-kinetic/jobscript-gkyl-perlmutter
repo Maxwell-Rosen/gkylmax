@@ -36,7 +36,7 @@ export MPICH_GPU_SUPPORT_ENABLED=0
 #.On Perlmutter some jobs get warnings about DVS_MAXNODES (used in file stripping).
 #.We set it to 24 for now, but really this depends on the amount/size of I/O being performed.
 #.See online NERSC docs and the intro_mpi man page.
-export DVS_MAXNODES=24_
+export DVS_MAXNODES=24
 export MPICH_MPIIO_DVS_MAXNODES=24
 
 # Safely route GPUDirect RDMA over the Host Bridge
@@ -72,8 +72,8 @@ if [ "$max_number" -lt 0 ]; then
     ./sim -g
     sim_status=$?
   else
-    echo "srun -u -n $num_gpu ./sim -g -M -c $num_gpu"
-    srun -u -n $num_gpu --gpus $num_gpu ./sim -g -M -c $num_gpu
+    echo "srun -u -n $num_gpu ./sim -g -M -d $num_gpu"
+    srun -u -n $num_gpu --gpus $num_gpu ./sim -g -M -d $num_gpu
     sim_status=$?
   fi
 else
@@ -83,8 +83,8 @@ else
     ./sim -g -r $max_number
     sim_status=$?
   else
-    echo "srun -u -n $num_gpu ./sim -g -M -c $num_gpu -r $max_number"
-    srun -u -n $num_gpu --gpus $num_gpu ./sim -g -M -c $num_gpu -r $max_number
+    echo "srun -u -n $num_gpu ./sim -g -M -d $num_gpu -r $max_number"
+    srun -u -n $num_gpu --gpus $num_gpu ./sim -g -M -d $num_gpu -r $max_number
     sim_status=$?
   fi
 fi
