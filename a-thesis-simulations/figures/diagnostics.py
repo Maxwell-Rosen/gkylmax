@@ -143,10 +143,33 @@ def density_comparison(n_oap, n_fdp, mapping):
     return summary, profiles
 
 
+def input_source(path):
+    """Resolve a beam wrapper and its guarded, single-line scalar defaults."""
+    def read_source(file):
+        return re.sub(r'//[^\n]*|/\*.*?\*/', '', file.read_text(), flags=re.S)
+
+    source = read_source(path)
+    shared = re.search(r'^\s*#include[ \t]+"((?:\.\./)+1x-beams/sim\.c)"', source, re.M)
+    overrides = {}
+    if shared:
+        define = re.compile(r'^[ \t]*#define[ \t]+(GK_POA_BEAM_\w+)[ \t]+([^\n]+)', re.M)
+        prefix = source[:shared.start()]
+        if define.sub('', prefix).strip() or source[shared.end():].strip():
+            raise ValueError(f'{path}: unrecognized statements in beam wrapper')
+        overrides = dict(define.findall(prefix))
+        source = read_source(path.parent / shared[1])
+
+    guard = re.compile(r'^#ifndef (GK_POA_BEAM_\w+)\s*\n#define \1[ \t]+([^\n]+)\n#endif\b', re.M)
+    values = dict(guard.findall(source))
+    if unknown := overrides.keys() - values.keys():
+        raise ValueError(f'{path}: unknown beam overrides {sorted(unknown)}')
+    values.update(overrides)
+    return re.sub(r'\bGK_POA_BEAM_\w+\b', lambda m: values.get(m[0], m[0]), guard.sub('', source))
+
+
 def input_signature(path, allow_mapping=False, axis='z'):
     # Only the scanned resolution may differ. Refuse accidental mixed physics.
-    s = path.read_text()
-    s = re.sub(r'//[^\n]*|/\*.*?\*/', '', s, flags=re.S)
+    s = input_source(path)
     # Runs copied between machines retain the same equilibrium file basename.
     # Match the compatibility check already used by the scan-local scripts.
     s = re.sub(r'(\.filename_psi\s*=\s*)"([^"]+)"',
@@ -173,7 +196,7 @@ def read_resolution(path, axis, nz):
             cells = [int(v) for v in re.findall(r'\d+', matches[-1])]
             if len(cells) == 3 and cells[0] == nz:
                 return cells[{'vpar': 1, 'mu': 2}[axis]]
-    source = re.sub(r'//[^\n]*|/\*.*?\*/', '', (path / 'sim.c').read_text(), flags=re.S)
+    source = input_source(path / 'sim.c')
     match = re.search(rf'\b(?:int\s+|ctx\.){key}\s*=\s*(\d+)\s*;', source)
     if match is None or int(match.group(1)) < 1:
         raise ValueError(f'{path}/sim.c: cannot determine positive {key}')

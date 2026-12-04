@@ -143,6 +143,28 @@ class DiagnosticTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             arithmetic('__import__("os").getcwd()')
 
+    def test_beam_wrapper_parameters_and_signature(self):
+        baseline = Path(__file__).resolve().parents[1] / '1x-beams'
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            shared = root / '1x-beams'
+            case = root / 'scan' / 'case'
+            shared.mkdir()
+            case.mkdir(parents=True)
+            (shared / 'sim.c').write_text((baseline / 'sim.c').read_text())
+            include = '#include "../../1x-beams/sim.c"\n'
+            wrapper = case / 'sim.c'
+            wrapper.write_text('#define GK_POA_BEAM_NUM_CYCLES 2\n'
+                               '#define GK_POA_BEAM_NVPAR 48\n' + include)
+            self.assertEqual(read_parameters(case)['expected_frame'], 45)
+            with self.assertWarnsRegex(UserWarning, 'using Nvpar'):
+                self.assertEqual(cv.read_resolution(case, 'vpar', 400), 48)
+            wrapper.write_text('#define GK_POA_BEAM_ALPHA_OAP 2e-3\n' + include)
+            reference = physics_signature(shared, 'alpha-scan')
+            self.assertEqual(physics_signature(case, 'alpha-scan'), reference)
+            wrapper.write_text('#define GK_POA_BEAM_SOURCE_AMPLITUDE 2000.0\n' + include)
+            self.assertNotEqual(physics_signature(case, 'alpha-scan'), reference)
+
 
 class ContinuationSelectionTests(unittest.TestCase):
     def setUp(self):

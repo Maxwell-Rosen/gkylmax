@@ -70,12 +70,8 @@ def arithmetic(expression):
     return result
 
 
-def source_text(path):
-    return re.sub(r'//[^\n]*|/\*.*?\*/', '', path.read_text(), flags=re.S)
-
-
 def read_parameters(path):
-    source = source_text(path / 'sim.c')
+    source = cv.input_source(path / 'sim.c')
     parameters = {}
     for key in PARAMETERS:
         match = re.search(rf'\b(?:(?:double|int)\s+|ctx\.){key}\s*=\s*([^;]+);', source)
@@ -133,7 +129,7 @@ def read_parameters(path):
 
 def physics_signature(path, study):
     """Allow only the reviewed input changes within each comparison."""
-    source = source_text(path / 'sim.c')
+    source = cv.input_source(path / 'sim.c')
     source = re.sub(r'(\.filename_psi\s*=\s*)"([^"]+)"',
                     lambda m: f'{m[1]}"{Path(m[2]).name}"', source)
     allowed = ['alpha_oap'] if study == 'alpha-scan' else []

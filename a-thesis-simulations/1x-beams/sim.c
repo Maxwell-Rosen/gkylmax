@@ -16,6 +16,79 @@
 #define GK_POA_BEAM_PSI_FILE "../../generate_efit/lorentzian_R32.geqdsk_psi.gkyl"
 #endif
 
+// Beam source.
+#ifndef GK_POA_BEAM_SOURCE_AMPLITUDE
+#define GK_POA_BEAM_SOURCE_AMPLITUDE 200.0
+#endif
+#ifndef GK_POA_BEAM_TEMPERATURE_EV
+#define GK_POA_BEAM_TEMPERATURE_EV 200
+#endif
+#ifndef GK_POA_BEAM_ENERGY_EV
+#define GK_POA_BEAM_ENERGY_EV 25000
+#endif
+
+// Configuration and velocity grid sizes.
+#ifndef GK_POA_BEAM_NZ
+#define GK_POA_BEAM_NZ 400
+#endif
+#ifndef GK_POA_BEAM_NVPAR
+#define GK_POA_BEAM_NVPAR 64
+#endif
+#ifndef GK_POA_BEAM_NMU
+#define GK_POA_BEAM_NMU 32
+#endif
+#ifndef GK_POA_BEAM_NVPAR_ELC
+#define GK_POA_BEAM_NVPAR_ELC 8
+#endif
+#ifndef GK_POA_BEAM_NMU_ELC
+#define GK_POA_BEAM_NMU_ELC 8
+#endif
+
+// Analytic mirror field (set these together with the equilibrium file).
+#ifndef GK_POA_BEAM_MCB
+#define GK_POA_BEAM_MCB 6.51292
+#endif
+#ifndef GK_POA_BEAM_GAMMA
+#define GK_POA_BEAM_GAMMA 0.124904
+#endif
+
+// OAP/FDP schedule (durations in seconds, frame counts per phase).
+#ifndef GK_POA_BEAM_NUM_CYCLES
+#define GK_POA_BEAM_NUM_CYCLES 5
+#endif
+#ifndef GK_POA_BEAM_ALPHA_OAP
+#define GK_POA_BEAM_ALPHA_OAP 1e-3
+#endif
+#ifndef GK_POA_BEAM_ALPHA_FDP
+#define GK_POA_BEAM_ALPHA_FDP 1.0
+#endif
+#ifndef GK_POA_BEAM_TAU_OAP
+#define GK_POA_BEAM_TAU_OAP 0.1
+#endif
+#ifndef GK_POA_BEAM_TAU_FDP
+#define GK_POA_BEAM_TAU_FDP 15e-6
+#endif
+#ifndef GK_POA_BEAM_TAU_FDP_EXTRA
+#define GK_POA_BEAM_TAU_FDP_EXTRA (5*15e-6)
+#endif
+#ifndef GK_POA_BEAM_NUM_FRAMES_OAP
+#define GK_POA_BEAM_NUM_FRAMES_OAP 5
+#endif
+#ifndef GK_POA_BEAM_NUM_FRAMES_FDP
+#define GK_POA_BEAM_NUM_FRAMES_FDP 5
+#endif
+#ifndef GK_POA_BEAM_NUM_FRAMES_FDP_EXTRA
+#define GK_POA_BEAM_NUM_FRAMES_FDP_EXTRA (5*5)
+#endif
+
+// Phase-specific CFL factors for the fixed-factor-times-omega-max multiplier.
+#ifndef GK_POA_BEAM_CFL_FACTOR_OAP
+#define GK_POA_BEAM_CFL_FACTOR_OAP 0.1
+#endif
+#ifndef GK_POA_BEAM_CFL_FACTOR_FDP
+#define GK_POA_BEAM_CFL_FACTOR_FDP 0.1
+#endif
+
 // The initial density is uniform. The beam source fills the central cell during the OAP.
 void
 initial_density(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
@@ -81,9 +154,9 @@ eval_f_ion_source(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRIC
   double vpar_midp = sqrt(pow(vpar,2.) + 2*mu*(Bmag - app->Bmag_midp)/app->mi); // Neglect the electrostatic potential.
   double vperp = sqrt(2.0 * mu * app->B_p / app->mi);
 
-  double gamma0 = 200;
-  double T_beam = 200 * GKYL_ELEMENTARY_CHARGE;
-  double E_beam = 25000 * GKYL_ELEMENTARY_CHARGE;
+  const double gamma0 = GK_POA_BEAM_SOURCE_AMPLITUDE;
+  const double T_beam = GK_POA_BEAM_TEMPERATURE_EV * GKYL_ELEMENTARY_CHARGE;
+  const double E_beam = GK_POA_BEAM_ENERGY_EV * GKYL_ELEMENTARY_CHARGE;
   double v_beam = sqrt(E_beam / app->mi);
   double sigma_beam = 2*T_beam/app->mi;
 
@@ -156,22 +229,22 @@ create_ctx(void)
   ctx.vpar_max_elc = 4 * ctx.vte;
   ctx.mu_max_elc = ctx.me * pow(4. * ctx.vte, 2.) / (2. * ctx.B_p);
 
-  ctx.Nz = 400;
-  ctx.Nvpar = 64;
-  ctx.Nmu = 32;
+  ctx.Nz = GK_POA_BEAM_NZ;
+  ctx.Nvpar = GK_POA_BEAM_NVPAR;
+  ctx.Nmu = GK_POA_BEAM_NMU;
   ctx.cells[0] = ctx.Nz;
   ctx.cells[1] = ctx.Nvpar;
   ctx.cells[2] = ctx.Nmu;
-  ctx.Nvpar_elc = 8;
-  ctx.Nmu_elc = 8;
+  ctx.Nvpar_elc = GK_POA_BEAM_NVPAR_ELC;
+  ctx.Nmu_elc = GK_POA_BEAM_NMU_ELC;
   ctx.poly_order = 1;
 
   // Mirror geometry.
   ctx.RatZeq0 = 0.10; // Radius of the field line at Z=0.
   ctx.Z_min = -2.5;
   ctx.Z_max = 2.5;
-  ctx.mcB = 6.51292;
-  ctx.gamma = 0.124904;
+  ctx.mcB = GK_POA_BEAM_MCB;
+  ctx.gamma = GK_POA_BEAM_GAMMA;
   ctx.Z_m = 0.98;
   ctx.psi_eval = psi_RZ(ctx.RatZeq0, 0.0, &ctx);
 
@@ -196,49 +269,52 @@ create_ctx(void)
     .write_diagnostics = true,
   };
 
-  const double cfl_factor_times_omega_max = 0.1;
-  const struct gkyl_gyrokinetic_fdot_multiplier_comp time_dilation = {
+  const double cfl_factor_times_omega_max = GK_POA_BEAM_CFL_FACTOR_FDP;
+  const struct gkyl_gyrokinetic_fdot_multiplier_comp fdp_time_dilation = {
     .type = GKYL_GK_FDOT_MULTIPLIER_FIXED_FACTOR_TIMES_OMEGA_MAX,
     .cellwise_const = true,
     .write_diagnostics = true,
     .cfl_factor_times_omega_max = cfl_factor_times_omega_max,
   };
 
-  const double alpha_oap = 1e-3;
-  const double tau_oap = 0.1;
-  const int num_frames_oap = 5;
+  struct gkyl_gyrokinetic_fdot_multiplier_comp oap_time_dilation = fdp_time_dilation;
+  oap_time_dilation.cfl_factor_times_omega_max = GK_POA_BEAM_CFL_FACTOR_OAP;
+
+  const double alpha_oap = GK_POA_BEAM_ALPHA_OAP;
+  const double tau_oap = GK_POA_BEAM_TAU_OAP;
+  const int num_frames_oap = GK_POA_BEAM_NUM_FRAMES_OAP;
   const struct gk_poa_phase_params oap = {
     .phase = GK_POA_OAP,
     .num_frames = num_frames_oap,
     .duration = tau_oap,
     .ion = {
       .alpha = alpha_oap,
-      .fdot = { .num_multipliers = 2, .multiplier = { loss_cone, time_dilation } },
+      .fdot = { .num_multipliers = 2, .multiplier = { loss_cone, oap_time_dilation } },
     },
   };
 
-  const double alpha_fdp = 1.0;
-  const double tau_fdp = 15e-6;
-  const int num_frames_fdp = 5;
+  const double alpha_fdp = GK_POA_BEAM_ALPHA_FDP;
+  const double tau_fdp = GK_POA_BEAM_TAU_FDP;
+  const int num_frames_fdp = GK_POA_BEAM_NUM_FRAMES_FDP;
   const struct gk_poa_phase_params fdp = {
     .phase = GK_POA_FDP,
     .num_frames = num_frames_fdp,
     .duration = tau_fdp,
     .ion = {
       .alpha = alpha_fdp,
-      .fdot = { .num_multipliers = 1, .multiplier = { time_dilation } },
+      .fdot = { .num_multipliers = 1, .multiplier = { fdp_time_dilation } },
     },
     .damping_type = GKYL_GK_DAMPING_LOW_PASS_FILTER,
     .damping_rate_const = 1.0/5e-6,
   };
 
-  const double tau_fdp_extra = 5*15e-6;
-  const int num_frames_fdp_extra = 5*5;
+  const double tau_fdp_extra = GK_POA_BEAM_TAU_FDP_EXTRA;
+  const int num_frames_fdp_extra = GK_POA_BEAM_NUM_FRAMES_FDP_EXTRA;
   struct gk_poa_phase_params final_fdp = fdp;
   final_fdp.duration = tau_fdp_extra;
   final_fdp.num_frames = num_frames_fdp_extra;
 
-  const int num_cycles = 5;
+  const int num_cycles = GK_POA_BEAM_NUM_CYCLES;
   ctx.num_phases = 2*num_cycles + 1;
   ctx.poa_phases = gkyl_calloc(ctx.num_phases, sizeof *ctx.poa_phases);
   for (int i = 0; i < num_cycles; ++i) {
