@@ -1,1 +1,0 @@
-../../core/optimize_source_params.sh

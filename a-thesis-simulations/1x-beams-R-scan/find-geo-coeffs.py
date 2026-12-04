@@ -1,5 +1,4 @@
 import numpy as np
-import matplotlib.pyplot as plt
 from scipy.optimize import fsolve
 
 
@@ -12,9 +11,6 @@ def B_mag(z, Bhat, gamma):
 
 Bhat=6.5
 gamma=0.124
-
-z = np.linspace(-2.0, 2.0, 1000)
-B = B_mag(z, Bhat, gamma)
 
 R = B_mag(0.98, Bhat, gamma)/B_mag(0.0, Bhat, gamma)
 print("Initial R =", R)
@@ -71,30 +67,6 @@ for desired_R in desired_R_values:
     })
     
     print(f"{desired_R:6.1f}  {Bhat_opt:10.6f}  {gamma_opt:10.6f}  {B0_result:10.6f}  {R_result:10.6f}")
-
-# Plot comparison
-plt.figure(figsize=(12, 8))
-
-# Plot initial profile
-# B_initial = B_mag(z, Bhat, gamma)
-# plt.plot(z, B_initial, label=f'Initial: R={R:.2f}', linewidth=2.5, color='black', linestyle='-')
-
-# Plot optimized profiles
-colors = plt.cm.Set2(np.linspace(0, 1, len(desired_R_values)))
-for i, result in enumerate(results):
-    B_optimized = B_mag(z, result['Bhat'], result['gamma'])
-    plt.plot(z, B_optimized, 
-             label=f"R={result['R_target']:.0f}", 
-             linewidth=2, color=colors[i])
-
-plt.xlabel("z", fontsize=12)
-plt.ylabel("B", fontsize=12)
-plt.title(f"Magnetic Field Profiles for Different Mirror Ratios (B(0) = {B0_target:.2f} fixed)", fontsize=14)
-plt.legend(fontsize=9, loc='best')
-# plt.grid(alpha=0.3)
-plt.yscale('log')
-plt.tight_layout()
-plt.show()
 
 # Print arrays for easy copying
 print("\n--- Arrays for copy-paste ---")

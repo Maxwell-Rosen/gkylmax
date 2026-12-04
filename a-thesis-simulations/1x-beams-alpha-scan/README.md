@@ -61,19 +61,3 @@ jobs; check the queue before submitting the same unfinished case again.
 Each case has its own `sim.c`, `Makefile`, and Stellar AI and Perlmutter job
 scripts. Run a job script from its case directory. The existing Makefile's
 installation/header paths and the geometry path in `sim.c` are retained.
-
-## Compare saved profiles
-
-```bash
-python3 compare_profiles.py
-python3 compare_profiles.py --frame 65 --output alpha-profiles-65.pdf
-```
-
-The comparison discovers numeric `alpha-*` folders, plots ion density, parallel
-flow, and parallel/perpendicular temperatures, and labels each curve with its
-actual alpha. It uses each run's own geometry mapping, converts temperatures
-using the ion mass in the input, and checks that saved times agree. Missing
-frames are reported and skipped, so the existing `0.3e-3` and `1e-3` outputs can
-be compared immediately; new cases join automatically once their output exists.
-The default output is `alpha-profiles.pdf`. Requires NumPy, Matplotlib, and
-Postgkyl in the active Python environment.

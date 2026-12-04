@@ -68,9 +68,6 @@ for ratio in "${ratios[@]}"; do
 EOF
   fi
   python3 "$root/common-header/prepare-launch.py" "$scan/core" "$case_dir" "poa-$tag-R-$ratio"
-  for name in optimize_source_params.py optimize_source_params.sh; do
-    if [[ ! -e "$case_dir/$name" ]]; then ln -s "../../core/$name" "$case_dir/$name"; fi
-  done
   if [[ ! -e "$case_dir/submit-restarts.sh" ]]; then
     ln -s ../../../common-header/submit-restarts.sh "$case_dir/submit-restarts.sh"
   fi
@@ -86,7 +83,7 @@ EOF
       fi
       echo "Keeping source coefficients for restart in $case_dir"
     else
-      (cd "$case_dir" && bash optimize_source_params.sh "${calibration_args[@]}")
+      python3 "$root/common-header/optimize_source_params.py" --case "$case_dir" "${calibration_args[@]}"
     fi
   fi
   make -C "$case_dir" sim

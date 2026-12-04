@@ -1,6 +1,6 @@
 #!/bin/bash -l
 
-#SBATCH -J beam-oap-beta
+#SBATCH -J beam-10-cycles
 #SBATCH --qos gpu-medium
 #SBATCH -N 1
 #SBATCH --ntasks 8

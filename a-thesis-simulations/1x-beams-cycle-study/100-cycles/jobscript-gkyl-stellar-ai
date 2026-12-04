@@ -1,19 +1,18 @@
 #!/bin/bash -l
 
-#SBATCH -J 1x-beams-cycle-study-oap-beta
-#SBATCH -A m4487
-#SBATCH -q regular
-#SBATCH -N 2
+#SBATCH -J beam-100-cycles
+#SBATCH --qos gpu-medium
+#SBATCH -N 1
 #SBATCH --ntasks 8
 #SBATCH --constraint gpu
-#SBATCH --gpus 8
-#SBATCH -t 16:00:00
-#SBATCH --mail-user=mhrosen@pppl.gov
-#SBATCH --mail-type=ALL
+#SBATCH --gres=gpu:8
+#SBATCH -t 24:00:00
+## SBATCH --mail-user=mhrosen@pppl.gov
+## SBATCH --mail-type=ALL
 
 # Slurm spools the script. Find the shared launcher from the case working directory.
 root=${GK_POA_ROOT:-$PWD}
 while [[ ! -f $root/common-header/run-job.sh && $root != / ]]; do
   root=$(dirname -- "$root")
 done
-exec bash "$root/common-header/run-job.sh" perlmutter -c
+exec bash "$root/common-header/run-job.sh" stellar-ai -c
