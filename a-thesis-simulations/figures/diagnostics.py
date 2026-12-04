@@ -9,6 +9,7 @@ import warnings
 from pathlib import Path
 import numpy as np
 import postgkyl as pg
+from input_deck import input_source, input_digest
 
 AXES = {'z': ('Nz', r'N_z'), 'vpar': ('Nvpar', r'N_{v_\parallel}'), 'mu': ('Nmu', r'N_\mu')}
 
@@ -143,30 +144,6 @@ def density_comparison(n_oap, n_fdp, mapping):
     return summary, profiles
 
 
-def input_source(path):
-    """Resolve a beam wrapper and its guarded, single-line scalar defaults."""
-    def read_source(file):
-        return re.sub(r'//[^\n]*|/\*.*?\*/', '', file.read_text(), flags=re.S)
-
-    source = read_source(path)
-    shared = re.search(r'^\s*#include[ \t]+"((?:\.\./)+1x-beams/sim\.c)"', source, re.M)
-    overrides = {}
-    if shared:
-        define = re.compile(r'^[ \t]*#define[ \t]+(GK_POA_BEAM_\w+)[ \t]+([^\n]+)', re.M)
-        prefix = source[:shared.start()]
-        if define.sub('', prefix).strip() or source[shared.end():].strip():
-            raise ValueError(f'{path}: unrecognized statements in beam wrapper')
-        overrides = dict(define.findall(prefix))
-        source = read_source(path.parent / shared[1])
-
-    guard = re.compile(r'^#ifndef (GK_POA_BEAM_\w+)\s*\n#define \1[ \t]+([^\n]+)\n#endif\b', re.M)
-    values = dict(guard.findall(source))
-    if unknown := overrides.keys() - values.keys():
-        raise ValueError(f'{path}: unknown beam overrides {sorted(unknown)}')
-    values.update(overrides)
-    return re.sub(r'\bGK_POA_BEAM_\w+\b', lambda m: values.get(m[0], m[0]), guard.sub('', source))
-
-
 def input_signature(path, allow_mapping=False, axis='z'):
     # Only the scanned resolution may differ. Refuse accidental mixed physics.
     s = input_source(path)
@@ -204,6 +181,24 @@ def read_resolution(path, axis, nz):
     return int(match.group(1))
 
 
+def wall_areas(path, n):
+    data = read(path).get_values()
+    # Postgkyl unpacks modal_surf0 into one value per face. Older
+    # readers expose the packed lower faces plus the upper-boundary copy.
+    if data.shape not in ((n + 1, 1), (n, 2)):
+        raise ValueError(f'{path}: unexpected surface-area-factor layout {data.shape}')
+    areas = float(data[0, 0]), float(data[-1, -1])
+    if min(areas) <= 0:
+        raise ValueError(f'{path}: nonpositive wall area factor')
+    return areas
+
+
+def integrated_file(path, species):
+    moment = 'M0M1M2parM2perp' if species == 'elc' else 'HamiltonianMoments'
+    current = path / f'zzim-{species}_integrated_{moment}.gkyl'
+    return current if current.is_file() else path / f'zzim-{species}_integrated_moms.gkyl'
+
+
 def load_run(path, frame, te_ev, final_time=None):
     prefix = path / 'zzim'
     def f(s):
@@ -213,25 +208,18 @@ def load_run(path, frame, te_ev, final_time=None):
     if final_time is not None and not np.isclose(end, final_time, rtol=0, atol=1e-11):
         raise ValueError(f'{path}: frame {frame} has a different time ({end})')
     n = int(final.ctx['cells'][0])
-    ti, ion, ctx = series(f('ion_integrated_moms'), 3)
-    te, elc, ectx = series(f('elc_integrated_moms'), 4)
+    ti, ion, ctx = series(integrated_file(path, 'ion'), 3)
+    te, elc, ectx = series(integrated_file(path, 'elc'), 4)
     charge, mass, emass = ctx['charge'], ctx['mass'], ectx['mass']
     temp = te_ev * abs(ectx['charge'])
     out = {'Ni': (ti, ion[:, 0]), 'Hi': (ti, ion[:, 2]),
            'Ne': (te, elc[:, 0]), 'Ee': (te, .5 * emass * (elc[:, 2] + elc[:, 3]))}
     out['Ntot'] = (ti, ion[:, 0] + sample(out['Ne'], ti))
-    source_t, source, _ = series(f('ion_source_integrated_moms'), 3)
+    source_t, source, _ = series(integrated_file(path, 'ion_source'), 3)
     if np.any(source[:, 0] <= 0):
         raise ValueError(f'{path}: particle source must be positive for flux normalization')
     out['source'] = (source_t, source[:, 0])
-    # Surface files pack lower-face values, then an upper-boundary copy.
-    # They are NOT volume-modal data despite the generic file metadata.
-    area_data = read(f('geo_surf0_lenr')).get_values()
-    if area_data.shape != (n, 2):
-        raise ValueError(f'{path}: unexpected surface-area-factor layout')
-    areas = [float(area_data[0, 0]), float(area_data[-1, 1])]
-    if min(areas) <= 0:
-        raise ValueError(f'{path}: nonpositive wall area factor')
+    areas = wall_areas(f('geo_surf0_lenr'), n)
     for side, edge, area in zip(['lo', 'hi'], ['lower', 'upper'], areas):
         t, b, _ = series(f(f'ion_bflux_x{edge}_integrated_HamiltonianMoments'), 3)
         # Both particle/energy fluxes are already outward positive at both ends.

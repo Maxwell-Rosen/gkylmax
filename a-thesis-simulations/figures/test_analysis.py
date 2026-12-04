@@ -2,6 +2,7 @@
 
 Run with: python -m unittest discover -s figures -p 'test_*.py'
 """
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -150,6 +151,7 @@ class DiagnosticTests(unittest.TestCase):
             shared = root / '1x-beams'
             case = root / 'scan' / 'case'
             shared.mkdir()
+            shutil.copytree(baseline.parent / "common-header", root / "common-header")
             case.mkdir(parents=True)
             (shared / 'sim.c').write_text((baseline / 'sim.c').read_text())
             include = '#include "../../1x-beams/sim.c"\n'
@@ -164,6 +166,10 @@ class DiagnosticTests(unittest.TestCase):
             self.assertEqual(physics_signature(case, 'alpha-scan'), reference)
             wrapper.write_text('#define GK_POA_BEAM_SOURCE_AMPLITUDE 2000.0\n' + include)
             self.assertNotEqual(physics_signature(case, 'alpha-scan'), reference)
+            wrapper.write_text('#define GK_POA_BEAM_BAD_SETTING 20\n' + include)
+            with self.assertRaisesRegex(ValueError, 'unknown beam overrides'):
+                read_parameters(case)
+
 
 
 class ContinuationSelectionTests(unittest.TestCase):
@@ -220,18 +226,18 @@ class AnnealingTests(unittest.TestCase):
         study = 'extra-cycles-fdp-length'
         # The annealing and alpha-scan core inputs still use the same POA scheme.
         reference = physics_signature(self.root / '1x-beams-alpha-scan' / 'core', study)
-        source = (self.root / '1x-beams-anneal' / 'sim.c').read_text()
+        source = cv.input_source(self.root / '1x-beams-anneal' / 'sim.c')
         self.assertEqual(physics_signature(self.root / '1x-beams-anneal', study), reference)
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory)
-            for before, after in [('low_pass_damping_rate = 1/5e-6', 'low_pass_damping_rate = 1/50e-6'),
-                                  ('{ 1e-3, 1e-2, 1e-1 }', '{ 1e-3, 1e-2, 0.5 }')]:
+            self.assertIn('{1e-1, 0.1/100}', source)
+            (path / 'sim.c').write_text(source.replace('{1e-1, 0.1/100}', '{0.5, 0.1/100}'))
+            with self.assertRaisesRegex(ValueError, 'unreviewed shared_annealing phase assembly'):
+                physics_signature(path, study)
+            for before, after in [('1.0/5e-6', '1.0/50e-6'), ('940 * eV', '1000 * eV')]:
                 self.assertIn(before, source)
                 (path / 'sim.c').write_text(source.replace(before, after))
-                with self.assertRaisesRegex(ValueError, 'unreviewed annealing phase assembly'):
-                    physics_signature(path, study)
-            (path / 'sim.c').write_text(source.replace('double Te0 = 940 * eV;', 'double Te0 = 1000 * eV;'))
-            self.assertNotEqual(physics_signature(path, study), reference)
+                self.assertNotEqual(physics_signature(path, study), reference)
 
 
 class DensityComparisonTests(unittest.TestCase):

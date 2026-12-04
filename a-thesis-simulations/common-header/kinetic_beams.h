@@ -1,0 +1,33 @@
+// Shared kinetic-electron grid and (FDP, OAP) continuation schedule.
+#ifndef GK_THESIS_KINETIC_BEAMS_H
+#define GK_THESIS_KINETIC_BEAMS_H
+#define GK_POA_KINETIC_ELC 1
+#ifndef GK_POA_BEAM_NVPAR_ELC
+#define GK_POA_BEAM_NVPAR_ELC 64
+#endif
+#ifndef GK_POA_BEAM_NMU_ELC
+#define GK_POA_BEAM_NMU_ELC 32
+#endif
+#ifndef GK_POA_BEAM_NUM_FRAMES_OAP
+#define GK_POA_BEAM_NUM_FRAMES_OAP 10
+#endif
+#ifndef GK_POA_BEAM_NUM_FRAMES_FDP
+#define GK_POA_BEAM_NUM_FRAMES_FDP 10
+#endif
+#ifndef GK_POA_BEAM_NUM_FRAMES_FDP_EXTRA
+#define GK_POA_BEAM_NUM_FRAMES_FDP_EXTRA (10*GK_POA_BEAM_NUM_FRAMES_FDP)
+#endif
+#ifndef GK_POA_BEAM_TAU_FDP_EXTRA
+#define GK_POA_BEAM_TAU_FDP_EXTRA (10*GK_POA_BEAM_TAU_FDP)
+#endif
+#ifndef GK_POA_KINETIC_ELC_SCALE_OAP
+#define GK_POA_KINETIC_ELC_SCALE_OAP 0.0012
+#endif
+#ifndef GK_POA_KINETIC_ELC_SCALE_FDP
+#define GK_POA_KINETIC_ELC_SCALE_FDP (1.0/60.0)
+#endif
+#ifndef GK_POA_KINETIC_CFL_OMEGAH_OAP
+#define GK_POA_KINETIC_CFL_OMEGAH_OAP 1e6
+#endif
+#include "mirror_case.h"
+#endif

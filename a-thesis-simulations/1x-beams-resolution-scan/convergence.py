@@ -10,6 +10,7 @@ import argparse
 import csv
 from pathlib import Path
 import re
+import sys
 import warnings
 
 import matplotlib
@@ -21,6 +22,9 @@ import postgkyl as pg
 STYLE_DIR = Path(__file__).resolve().parent
 if STYLE_DIR.name in {'z-scan', 'vpar-scan', 'mu-scan'}:
     STYLE_DIR = STYLE_DIR.parent
+sys.path.insert(0, str(STYLE_DIR.parent / 'figures'))
+from diagnostics import input_signature, read_resolution, integrated_file, wall_areas
+
 plt.style.use(STYLE_DIR / 'plotting.mplstyle')
 
 ROOT = Path(__file__).resolve().parent / 'z-scan'
@@ -97,44 +101,6 @@ def product_integral(a, b, grid):
     return np.sum(np.diff(grid) * np.sum(a * b, axis=-1) / 2)
 
 
-def input_signature(path, allow_mapping=False, axis='z'):
-    # Only the scanned resolution may differ. Refuse accidental mixed physics.
-    s = path.read_text()
-    s = re.sub(r'//[^\n]*|/\*.*?\*/', '', s, flags=re.S)
-    # Runs copied between machines retain the same equilibrium file basename.
-    # Match the compatibility check already used by the scan-local scripts.
-    s = re.sub(r'(\.filename_psi\s*=\s*)"([^"]+)"',
-               lambda m: f'{m[1]}"{Path(m[2]).name}"', s)
-    key = AXES[axis][0]
-    s = re.sub(rf'\bint\s+{key}\s*=\s*\d+\s*;', f'int {key} = RESOLUTION;', s)
-    if allow_mapping:
-        # Only these three reviewed grid parameters may differ for the extra run.
-        for key in ['maximum_slope_at_min_B', 'maximum_slope_at_max_B', 'gaussian_std']:
-            s = re.sub(rf'(\.{key}\s*=\s*)[0-9.eE+\-]+', rf'\g<1>MAPPING', s)
-    return re.sub(r'\s+', '', s)
-
-
-def read_resolution(path, axis, nz):
-    """Use saved cell counts, falling back to input for velocity resolutions."""
-    if axis == 'z':
-        return nz
-    key = AXES[axis][0]
-    stats = path / 'zzim-stat.json'
-    if stats.is_file():
-        # Gkeyll's stat file is not strict JSON (unquoted keys, trailing commas).
-        matches = re.findall(r'ion_cells\s*:\s*\[([^]]+)\]', stats.read_text())
-        if matches:
-            cells = [int(v) for v in re.findall(r'\d+', matches[-1])]
-            if len(cells) == 3 and cells[0] == nz:
-                return cells[{'vpar': 1, 'mu': 2}[axis]]
-    source = re.sub(r'//[^\n]*|/\*.*?\*/', '', (path / 'sim.c').read_text(), flags=re.S)
-    match = re.search(rf'\bint\s+{key}\s*=\s*(\d+)\s*;', source)
-    if match is None or int(match.group(1)) < 1:
-        raise ValueError(f'{path}/sim.c: cannot determine positive {key}')
-    warnings.warn(f'{path}: using {key} from sim.c; saved velocity cell counts unavailable')
-    return int(match.group(1))
-
-
 def run_label(run):
     return f"${run['symbol']}={run['resolution']}$" + (' (new mapping)' if run['mapping'] == 'nunif' else '')
 
@@ -152,25 +118,18 @@ def load_run(path, frame, te_ev, final_time=None):
     if final_time is not None and not np.isclose(end, final_time, rtol=0, atol=1e-11):
         raise ValueError(f'{path}: frame {frame} has a different time ({end})')
     n = int(final.ctx['cells'][0])
-    ti, ion, ctx = series(f('ion_integrated_moms'), 3)
-    te, elc, ectx = series(f('elc_integrated_moms'), 4)
+    ti, ion, ctx = series(integrated_file(path, 'ion'), 3)
+    te, elc, ectx = series(integrated_file(path, 'elc'), 4)
     charge, mass, emass = ctx['charge'], ctx['mass'], ectx['mass']
     temp = te_ev * abs(ectx['charge'])
     out = {'Ni': (ti, ion[:, 0]), 'Hi': (ti, ion[:, 2]),
            'Ne': (te, elc[:, 0]), 'Ee': (te, .5 * emass * (elc[:, 2] + elc[:, 3]))}
     out['Ntot'] = (ti, ion[:, 0] + sample(out['Ne'], ti))
-    source_t, source, _ = series(f('ion_source_integrated_moms'), 3)
+    source_t, source, _ = series(integrated_file(path, 'ion_source'), 3)
     if np.any(source[:, 0] <= 0):
         raise ValueError(f'{path}: particle source must be positive for flux normalization')
     out['source'] = (source_t, source[:, 0])
-    # Surface files pack lower-face values, then an upper-boundary copy.
-    # They are NOT volume-modal data despite the generic file metadata.
-    area_data = read(f('geo_surf0_lenr')).get_values()
-    if area_data.shape != (n, 2):
-        raise ValueError(f'{path}: unexpected surface-area-factor layout')
-    areas = [float(area_data[0, 0]), float(area_data[-1, 1])]
-    if min(areas) <= 0:
-        raise ValueError(f'{path}: nonpositive wall area factor')
+    areas = wall_areas(f('geo_surf0_lenr'), n)
     for side, edge, area in zip(['lo', 'hi'], ['lower', 'upper'], areas):
         t, b, _ = series(f(f'ion_bflux_x{edge}_integrated_HamiltonianMoments'), 3)
         # Both particle/energy fluxes are already outward positive at both ends.

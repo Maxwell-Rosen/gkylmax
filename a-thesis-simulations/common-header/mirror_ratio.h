@@ -1,0 +1,31 @@
+// Analytic field, equilibrium, and resolution calibrated for each mirror.
+#if GK_POA_MIRROR_RATIO == 3
+#define GK_POA_BEAM_MCB 2.130115
+#define GK_POA_BEAM_GAMMA 0.451454
+#elif GK_POA_MIRROR_RATIO == 5
+#define GK_POA_BEAM_MCB 2.665626
+#define GK_POA_BEAM_GAMMA 0.331696
+#elif GK_POA_MIRROR_RATIO == 10
+#define GK_POA_BEAM_MCB 3.691260
+#define GK_POA_BEAM_GAMMA 0.226381
+#elif GK_POA_MIRROR_RATIO == 15
+#define GK_POA_BEAM_MCB 4.490901
+#define GK_POA_BEAM_GAMMA 0.182792
+#elif GK_POA_MIRROR_RATIO == 22
+#define GK_POA_BEAM_MCB 5.416264
+#define GK_POA_BEAM_GAMMA 0.149893
+#elif GK_POA_MIRROR_RATIO == 50
+#define GK_POA_BEAM_MCB 8.125522
+#define GK_POA_BEAM_GAMMA 0.098619
+#define GK_POA_BEAM_NZ 800
+#define GK_POA_BEAM_CFL_FACTOR_OAP (1.0/30.0)
+#define GK_POA_BEAM_CFL_FACTOR_FDP (1.0/30.0)
+#elif GK_POA_MIRROR_RATIO != 32
+#error "Unsupported mirror ratio"
+#endif
+
+#ifndef GK_POA_BEAM_PSI_FILE
+#define GK_POA_STRINGIFY_RATIO_(r) #r
+#define GK_POA_STRINGIFY_RATIO(r) GK_POA_STRINGIFY_RATIO_(r)
+#define GK_POA_BEAM_PSI_FILE GK_POA_EFIT_DIR "/lorentzian_R" GK_POA_STRINGIFY_RATIO(GK_POA_MIRROR_RATIO) ".geqdsk_psi.gkyl"
+#endif

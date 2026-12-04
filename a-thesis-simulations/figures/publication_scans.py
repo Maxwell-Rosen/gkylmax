@@ -35,6 +35,8 @@ SHORT_LABELS = { 'Ni': r'$N_i$ [$10^{19}$]', 'Ei_J': r'$E_i$ [kJ]' }
 # loop/index bookkeeping in the annealing input. Schedule-code changes require
 # renewed review; scalar durations/counts outside these blocks are parsed below.
 PHASE_ASSEMBLY_HASHES = {
+    'shared_annealing': 'be7496d1173cadef8a7036fa289eafe131fb9b81e57dc412bbf498ad45ae8a92',
+    'shared_standard': 'faa776c8adfe593420bc17cfd4dbee512124c5c08da5bc5738ac7c32f4a13b9d',
     'standard': '154f8fddcb24fb198c282fa4b09ed39f554cdab8cf8293f4aa8de914d83d0891',
     'annealing': '5ea70e6058eca43b4da784c1c11021f6bb6447be962ff2472a3226403d1ba19c',
 }
@@ -95,7 +97,12 @@ def read_parameters(path):
     p['continuous_fdp_start_s'] = p['final_phase_start_s'] - (p['tau_fdp'] if p['num_cycles'] else 0)
     p['final_phase_start_frame'] = p['num_cycles'] * (p['num_frames_oap'] + p['num_frames_fdp'])
     p['continuous_fdp_start_frame'] = p['final_phase_start_frame'] - (p['num_frames_fdp'] if p['num_cycles'] else 0)
-    if 'annealing_alphas' in source:
+    anneal = re.search(r'\banneal\[\]\s*=\s*\{(.*?)\};', source, re.S)
+    if anneal:
+        pairs = re.findall(r'\{([^,{}]+),([^{}]+)\}', anneal[1])
+        alphas = [arithmetic(a.strip()) for a, _ in pairs]
+        durations = [arithmetic(d.strip()) for _, d in pairs]
+    elif 'annealing_alphas' in source:
         arrays = {}
         for key in ('annealing_alphas', 'annealing_durations'):
             match = re.search(rf'\b{key}\[\]\s*=\s*\{{([^}}]+)\}};', source)
@@ -104,6 +111,7 @@ def read_parameters(path):
             expressions = re.sub(r'\btau_oap\b', str(p['tau_oap']), match[1])
             arrays[key] = [arithmetic(v.strip()) for v in expressions.split(',') if v.strip()]
         alphas, durations = arrays['annealing_alphas'], arrays['annealing_durations']
+    if anneal or 'annealing_alphas' in source:
         if not alphas or len(alphas) != len(durations) or min(alphas + durations) <= 0:
             raise ValueError(f'{path}: invalid annealing stages')
         start, first = p['final_phase_start_s'], p['final_phase_start_frame']
@@ -138,10 +146,16 @@ def physics_signature(path, study):
                     'num_frames_fdp', 'num_frames_fdp_extra']
         # File-imported ions replace only the initial ion projection.
         source = re.sub(r'\.(?:projection|init_from_file)\s*=\s*\{[^{}]*\}',
-                        '.initialization = {REVIEWED}', source)
-        assembly = re.search(r'(?:double low_pass_damping_rate\s*=|double t_end\s*=).*?'
-                             r'(?=double write_phase_freq\s*=)', source, re.S)
-        kind = 'annealing' if 'annealing_alphas' in source else 'standard'
+                        '.initialization = {REVIEWED}', source, count=1)
+        if 'struct gk_poa_phase_params final_fdp' in source:
+            # Phase definitions (including damping and multipliers) stay in the
+            # signature. Only the audited schedule-construction block differs.
+            assembly = re.search(r'int num_anneal = 0;.*?(?=return ctx;)', source, re.S)
+            kind = 'shared_annealing' if 'anneal[]' in source else 'shared_standard'
+        else:
+            assembly = re.search(r'(?:double low_pass_damping_rate\s*=|double t_end\s*=).*?'
+                                 r'(?=double write_phase_freq\s*=)', source, re.S)
+            kind = 'annealing' if 'annealing_alphas' in source else 'standard'
         if assembly is None or hashlib.sha256(re.sub(r'\s+', '', assembly[0]).encode()).hexdigest() != PHASE_ASSEMBLY_HASHES[kind]:
             raise ValueError(f'{path}: unreviewed {kind} phase assembly')
         source = source[:assembly.start()] + 'REVIEWED_PHASE_ASSEMBLY;' + source[assembly.end():]
@@ -191,14 +205,18 @@ def complete_frames(path):
 
 
 def input_inventory(path, frame):
-    names = ['sim.c', 'zzim-ion_integrated_moms.gkyl', 'zzim-elc_integrated_moms.gkyl',
-             'zzim-ion_source_integrated_moms.gkyl', 'zzim-geo_surf0_lenr.gkyl',
-             'zzim-geo_int_jacobgeo.gkyl', 'zzim-geo_corn_mc2nu_pos_deflated.gkyl']
+    names = ['sim.c', 'zzim-geo_surf0_lenr.gkyl', 'zzim-geo_int_jacobgeo.gkyl',
+             'zzim-geo_corn_mc2nu_pos_deflated.gkyl']
+    names += [cv.integrated_file(path, sp).name for sp in ('ion', 'elc', 'ion_source')]
     names += [f'zzim-ion_bflux_x{side}_integrated_HamiltonianMoments.gkyl' for side in ('lower', 'upper')]
     names += [f'zzim-{key}_{k}.gkyl' for k in range(frame + 1)
               for key in ('ion_BiMaxwellianMoments', 'ion_M0', 'ion_M2', 'field')]
-    return {name: dict(size=(path / name).stat().st_size, mtime_ns=(path / name).stat().st_mtime_ns)
-            for name in names}
+    inventory = {}
+    for name in names:
+        stat = (path / name).stat()
+        inventory[name] = dict(size=stat.st_size, mtime_ns=stat.st_mtime_ns)
+    inventory['sim.c']['input_sha256'] = cv.input_digest(path / 'sim.c')
+    return inventory
 
 
 def closest_balance_frame(run, minimum_duration):
@@ -231,8 +249,10 @@ def collect(args):
         retained = {r['uid']: r for r in old_runs if r['uid'] not in args.refresh_runs}
         for run in retained.values():
             run.setdefault('collected_utc', previous['collected_utc'])
-        if 'baseline' in retained and retained['baseline']['input_sha256'] != hashlib.sha256((args.root / '1x-beams' / 'sim.c').read_bytes()).hexdigest():
-            raise ValueError('Retained baseline input has changed; refresh baseline as well')
+        for spec in specs:
+            run = retained.get(spec['uid'])
+            if run and run['input_sha256'] != cv.input_digest(spec['path'] / 'sim.c'):
+                raise ValueError(f"{spec['path']}: input changed; include this run in --refresh-runs")
     reference_signature = physics_signature(args.root / '1x-beams', args.study)
     for spec in specs:
         if args.refresh_runs and spec['uid'] not in args.refresh_runs:
@@ -317,7 +337,7 @@ def collect(args):
         run.update(spec, parameters=params, frame=frame, complete=complete,
                    phase_start=available_start, files=before,
                    collected_utc=datetime.now(timezone.utc).isoformat(),
-                   input_sha256=hashlib.sha256((path / 'sim.c').read_bytes()).hexdigest(),
+                   input_sha256=before['sim.c']['input_sha256'],
                    cells=[run['nz'], cv.read_resolution(path, 'vpar', run['nz']),
                           cv.read_resolution(path, 'mu', run['nz'])])
         run['checks']['negative_final_Tperp_samples'] = int(np.sum(run['profile'][1][:, 3] < 0))

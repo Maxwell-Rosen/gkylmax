@@ -5,3 +5,6 @@
 
 # Generated NumPy data snapshots
 *.npz
+
+# Equilibrium and donor paths recorded by the case Makefile
+sim.paths
