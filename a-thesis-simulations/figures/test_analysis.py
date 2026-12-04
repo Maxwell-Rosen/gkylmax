@@ -196,7 +196,8 @@ class AnnealingTests(unittest.TestCase):
 
     def test_schedule_review_does_not_hide_physics_changes(self):
         study = 'extra-cycles-fdp-length'
-        reference = physics_signature(self.root / '1x-beams', study)
+        # The annealing and alpha-scan core inputs still use the same POA scheme.
+        reference = physics_signature(self.root / '1x-beams-alpha-scan' / 'core', study)
         source = (self.root / '1x-beams-anneal' / 'sim.c').read_text()
         self.assertEqual(physics_signature(self.root / '1x-beams-anneal', study), reference)
         with tempfile.TemporaryDirectory() as directory:

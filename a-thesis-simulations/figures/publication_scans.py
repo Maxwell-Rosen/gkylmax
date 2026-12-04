@@ -78,7 +78,7 @@ def read_parameters(path):
     source = source_text(path / 'sim.c')
     parameters = {}
     for key in PARAMETERS:
-        match = re.search(rf'\b(?:double|int)\s+{key}\s*=\s*([^;]+);', source)
+        match = re.search(rf'\b(?:(?:double|int)\s+|ctx\.){key}\s*=\s*([^;]+);', source)
         if match is None:
             raise ValueError(f'{path}: missing phase parameter {key}')
         parameters[key] = arithmetic(match[1])

@@ -152,7 +152,7 @@ def input_signature(path, allow_mapping=False, axis='z'):
     s = re.sub(r'(\.filename_psi\s*=\s*)"([^"]+)"',
                lambda m: f'{m[1]}"{Path(m[2]).name}"', s)
     key = AXES[axis][0]
-    s = re.sub(rf'\bint\s+{key}\s*=\s*\d+\s*;', f'int {key} = RESOLUTION;', s)
+    s = re.sub(rf'\b(?:int\s+|ctx\.){key}\s*=\s*\d+\s*;', f'int {key} = RESOLUTION;', s)
     if allow_mapping:
         # Only these three reviewed grid parameters may differ for the extra run.
         for key in ['maximum_slope_at_min_B', 'maximum_slope_at_max_B', 'gaussian_std']:
@@ -174,7 +174,7 @@ def read_resolution(path, axis, nz):
             if len(cells) == 3 and cells[0] == nz:
                 return cells[{'vpar': 1, 'mu': 2}[axis]]
     source = re.sub(r'//[^\n]*|/\*.*?\*/', '', (path / 'sim.c').read_text(), flags=re.S)
-    match = re.search(rf'\bint\s+{key}\s*=\s*(\d+)\s*;', source)
+    match = re.search(rf'\b(?:int\s+|ctx\.){key}\s*=\s*(\d+)\s*;', source)
     if match is None or int(match.group(1)) < 1:
         raise ValueError(f'{path}/sim.c: cannot determine positive {key}')
     warnings.warn(f'{path}: using {key} from sim.c; saved velocity cell counts unavailable')
