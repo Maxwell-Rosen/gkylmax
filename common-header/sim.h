@@ -401,6 +401,9 @@ void run_phase(gkyl_gyrokinetic_app* app, struct gk_mirror_ctx *ctx, double num_
   };
   struct gkyl_gyrokinetic_positivity positivity_inp = {
     .type = pparams->is_positivity_enabled? GKYL_GK_POSITIVITY_SHIFT : GKYL_GK_POSITIVITY_NONE,
+#ifdef GK_POA_ENABLE_POSITIVITY_ENERGY_DRAG
+    .energy_drag = pparams->is_positivity_enabled,
+#endif
     .write_diagnostics = pparams->is_positivity_enabled,
   };
 #ifdef GK_POA_ENABLE_POSITIVITY_SHIFT_REGIONS
