@@ -1,0 +1,94 @@
+#!/bin/bash -l
+#SBATCH -J beams-kin-tele
+#SBATCH --qos=gpu-medium
+#SBATCH --constraint=gpu
+#SBATCH --nodes=1
+#SBATCH --ntasks=8
+#SBATCH --gres=gpu:8
+#SBATCH --time=24:00:00
+
+set -eo pipefail
+deck=/home/mr1884/scratch/gkylmax/a-thesis-simulations/1x-beams-kinetic-telescopic
+# Launch from the pilot directory or a sibling suffixed for a sensitivity run.
+case "$(pwd -P)" in
+  "$(realpath "$deck")" | "$(realpath "$deck")"-*) ;;
+  *) echo "Submit from $deck or its side-by-side sensitivity run." >&2; exit 1 ;;
+esac
+exec 9<.
+flock -n 9 || { echo "Another process is using the run directory." >&2; exit 1; }
+if [[ ${1:-} != --check ]]; then
+  : "${SLURM_JOB_ID:?Submit with sbatch, or use --check}"
+  : "${PS1:=}"
+  module purge
+  module load nvhpc/26.5 cudatoolkit/13.3 openmpi/nvhpc-26.5/5.0.10 openblas/0.3.x
+  export LD_LIBRARY_PATH="${NVHPC_ROOT:?}/comm_libs/nccl/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+  export NCCL_DEBUG=WARN UCX_LOG_LEVEL=warn UCX_TLS=self,sm,cuda
+  make -C "$deck" sim
+fi
+sim="$deck/sim"
+schedule=$("$sim" --schedule)
+last=$(awk 'END{print $1}' <<< "$schedule")
+frame=200
+dir=../1x-beams-kinetic
+if [[ -e telescope.latest ]]; then
+  read -r frame live_mask < telescope.latest
+  [[ $live_mask =~ ^[0-3]$ ]] || { echo "Invalid live-species mask in telescope.latest" >&2; exit 1; }
+  [[ $frame =~ ^[0-9]+$ ]] && (( frame > 200 && frame <= last )) || {
+    echo "Invalid completed-frame record in telescope.latest" >&2; exit 1; }
+  dir=.
+fi
+read -r _ expected mode filtered < <(awk -v f="$frame" '$1==f' <<< "$schedule")
+# Match distributions and filter history to the field, on the same grid and clock.
+# The driver publishes telescope.latest only after the collective output completes.
+"$HOME/.conda/envs/pgkyl/bin/python3" - "$dir" "$frame" "$expected" "$filtered" <<'PY'
+import math
+import struct
+import sys
+from pathlib import Path
+
+import msgpack
+
+folder, frame, time, filtered = Path(sys.argv[1]), int(sys.argv[2]), float(sys.argv[3]), int(sys.argv[4])
+names = ["elc", "ion", "field"]
+if filtered:
+    names += ["elc_damping_fbar", "ion_damping_fbar"]
+for name in names:
+    path = folder / f"zzim-{name}_{frame}.gkyl"
+    with path.open("rb") as f:
+        magic, version, kind, size = struct.unpack("<5s3Q", f.read(29))
+        if (magic, version, kind) != (b"gkyl0", 1, 3) or size > 65536:
+            sys.exit(f"Invalid eight-rank Gkeyll checkpoint header in {path}")
+        meta = msgpack.unpackb(f.read(size))
+        if meta.get("frame") != frame or not math.isclose(meta["time"], time, rel_tol=0, abs_tol=1e-11):
+            sys.exit(f"Checkpoint frame or time mismatch in {path}")
+        dtype, ndim = struct.unpack("<2Q", f.read(16))
+        dims = (400,) if name == "field" else (400, 64, 32)
+        if dtype != 2 or ndim != len(dims) or struct.unpack(f"<{ndim}Q", f.read(8*ndim)) != dims:
+            sys.exit(f"Grid mismatch in {path}")
+        f.seek(16*ndim, 1)
+        cell_bytes, count, ranks = struct.unpack("<3Q", f.read(24))
+        if (cell_bytes, count, ranks) != (16 if name == "field" else 96, math.prod(dims), 8):
+            sys.exit(f"Array layout mismatch in {path}")
+        if path.stat().st_size != f.tell() + ranks*8*(2*ndim+1) + count*cell_bytes:
+            sys.exit(f"Incomplete checkpoint {path}")
+PY
+prior=
+if [[ -e telescope.hold-divisor ]]; then read -r prior < telescope.hold-divisor; fi
+export GKYL_TELESCOPE_HOLD_DIVISOR=${GKYL_TELESCOPE_HOLD_DIVISOR:-${prior:-1}}
+div=$GKYL_TELESCOPE_HOLD_DIVISOR
+if [[ ! $div =~ ^[1-9][0-9]{0,7}$ ]] || (( div > 42949672 || (div & (div-1)) != 0 )); then
+  echo "Hold divisor must be a positive power of two supported by the phase counter." >&2; exit 1
+fi
+echo "Checkpoint $frame ($mode), final frame $last, hold divisor $GKYL_TELESCOPE_HOLD_DIVISOR."
+if [[ ${1:-} == --check || $frame == "$last" ]]; then exit 0; fi
+if [[ -n $prior ]]; then
+  if [[ $prior != "$GKYL_TELESCOPE_HOLD_DIVISOR" ]]; then
+    echo "This run uses hold divisor $prior. Start a sibling run for a new divisor." >&2
+    exit 1
+  fi
+else
+  printf '%s\n' "$GKYL_TELESCOPE_HOLD_DIVISOR" > telescope.hold-divisor.tmp
+  mv telescope.hold-divisor.tmp telescope.hold-divisor
+fi
+mpirun -np 8 "$sim" -g -M -c 8 -r "$frame"
+[[ $(awk '{print $1}' telescope.latest) == "$last" ]] || { echo "Pilot incomplete." >&2; exit 1; }

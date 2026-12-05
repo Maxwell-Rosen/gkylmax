@@ -1,0 +1,145 @@
+#!/bin/bash -l
+#SBATCH -J beams-kin-cont
+#SBATCH --qos=gpu-medium
+#SBATCH --constraint=gpu
+#SBATCH --nodes=1
+#SBATCH --ntasks=8
+#SBATCH --gres=gpu:8
+#SBATCH --time=24:00:00
+#SBATCH --chdir=/home/mr1884/scratch/gkylmax/a-thesis-simulations/1x-beams-kinetic-cont
+
+# Submit this same script again after a wall-time limit to resume.
+set -eo pipefail
+if [[ -z ${SLURM_JOB_ID:-} ]]; then
+  cd -- "$(dirname -- "$0")"
+fi
+if [[ $(basename -- "$PWD") != 1x-beams-kinetic-cont ]]; then
+  echo "Run from the 1x-beams-kinetic-cont directory." >&2
+  exit 1
+fi
+exec 9<.
+flock -n 9 || { echo "Another continuation is active here." >&2; exit 1; }
+
+# Read the Gkeyll headers using the Postgkyl environment on Stellar AI.
+checkpoint() {
+  "$HOME/.conda/envs/pgkyl/bin/python3" - <<'PY'
+import math
+import re
+import struct
+import sys
+from pathlib import Path
+
+import msgpack
+
+seed = 200
+seed_time = 0.500225
+schedule = {seed: (seed_time, True, 0.)}
+time = seed_time
+for cycle in range(6, 21):
+    for n, dt, filtered in [(10, .01, False), (100 if cycle == 20 else 10, 1.5e-6, True)]:
+        for index in range(1, n+1):
+            time += dt
+            schedule[seed + len(schedule)] = (time, filtered, dt if index < n else 0.)
+
+class Incomplete(Exception):
+    pass
+
+def header(path, frame, cells, cell_bytes):
+    try:
+        with path.open('rb') as f:
+            magic, version, kind, nmeta = struct.unpack('<5s3Q', f.read(29))
+            if magic == bytes(5):  # some ranks wrote before the header rank
+                raise Incomplete(path)
+            if (magic, version, kind) != (b'gkyl0', 1, 3) or nmeta > 65536:
+                sys.exit(f'{path}: incompatible checkpoint format')
+            blob = f.read(nmeta)
+            if len(blob) != nmeta:
+                raise Incomplete(path)
+            meta = msgpack.unpackb(blob)
+            dtype, ndim = struct.unpack('<2Q', f.read(16))
+            if dtype != 2 or ndim != len(cells):
+                sys.exit(f'{path}: incompatible grid')
+            shape = struct.unpack(f'<{ndim}Q', f.read(8*ndim))
+            f.seek(16*ndim, 1)  # grid bounds
+            esznc, count, ranks = struct.unpack('<3Q', f.read(24))
+            if (shape, esznc, count, ranks) != (cells, cell_bytes, math.prod(cells), 8):
+                sys.exit(f'{path}: incompatible array dimensions or MPI layout')
+            expected_size = f.tell() + ranks*(2*ndim+1)*8 + count*esznc
+            actual_size = path.stat().st_size
+            if actual_size < expected_size:
+                raise Incomplete(path)
+            if actual_size > expected_size or meta.get('frame') != frame:
+                sys.exit(f'{path}: unexpected length or frame number')
+            # MPI ranks write at individual offsets. A missing lower rank can
+            # leave a hole even when the last rank reached the expected EOF.
+            for rank in range(ranks):
+                lower = struct.unpack(f'<{ndim}Q', f.read(8*ndim))
+                upper = struct.unpack(f'<{ndim}Q', f.read(8*ndim))
+                local_count, = struct.unpack('<Q', f.read(8))
+                if not any(lower) or local_count == 0:
+                    raise Incomplete(path)
+                width = cells[0] // ranks
+                if (lower != (1+rank*width,) + (1,)*(ndim-1)
+                        or upper != ((rank+1)*width,) + cells[1:]
+                        or local_count != count//ranks):
+                    sys.exit(f'{path}: unexpected MPI range {rank}')
+                f.seek(local_count*esznc, 1)
+            return meta['time']
+    except (FileNotFoundError, struct.error) as exc:
+        raise Incomplete(path) from exc
+
+def check(folder, frame):
+    expected, filtered, spacing = schedule[frame]
+    names = ['ion', 'elc']
+    if filtered:
+        names.extend(['ion_damping_fbar', 'elc_damping_fbar'])
+    arrays = [(name, (400, 64, 32), 96) for name in names]
+    arrays.append(('field', (400,), 16))
+    # This is the last file written by write_phase for the second species.
+    arrays.append(('ion_collisionless_surf_flux', (400, 64, 32), 80))
+    times = [header(folder / f'zzim-{name}_{frame}.gkyl', frame, cells, size)
+             for name, cells, size in arrays]
+    if len(set(times)) != 1 or not math.isclose(times[0], expected, rel_tol=0, abs_tol=max(2e-12, spacing/10)):
+        sys.exit(f'Frame {frame}: inconsistent checkpoint time(s) {times}, expected {expected}')
+
+frames = set()
+for p in Path('.').glob('zzim-*'):
+    if p.is_symlink() or p.stat().st_nlink != 1:
+        sys.exit(f'{p}: output is linked to another location')
+    match = re.fullmatch(r'zzim-(?:ion|elc|field)_(\d+)\.gkyl', p.name)
+    if match:
+        frame = int(match[1])
+        if frame <= seed or frame not in schedule:
+            sys.exit(f'{p}: frame outside this continuation')
+        frames.add(frame)
+for frame in sorted(frames | {seed}, reverse=True):
+    try:
+        check(Path('../1x-beams-kinetic' if frame == seed else '.'), frame)
+    except Incomplete as exc:
+        if frame == seed:
+            sys.exit(f'Seed frame is incomplete: {exc}')
+        print(f'Skipping incomplete frame {frame} ({exc})', file=sys.stderr)
+        continue
+    print(frame)
+    break
+PY
+}
+
+frame=$(checkpoint)
+echo "Latest complete checkpoint: $frame"
+if [[ ${1:-} == --check || $frame == 590 ]]; then
+  exit 0
+fi
+: "${SLURM_JOB_ID:?Submit with sbatch or use --check for a read-only checkpoint check.}"
+: "${PS1:=}"
+module purge
+module load nvhpc/26.5 cudatoolkit/13.3 openmpi/nvhpc-26.5/5.0.10 openblas/0.3.x
+export LD_LIBRARY_PATH="${NVHPC_ROOT:?}/comm_libs/nccl/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export NCCL_DEBUG=WARN UCX_LOG_LEVEL=warn UCX_TLS=self,sm,cuda
+
+make sim
+mpirun -np 8 ./sim -g -M -c 8 -r "$frame"
+if [[ $(checkpoint) != 590 ]]; then
+  echo "The solver stopped before writing the final frame." >&2
+  exit 1
+fi
