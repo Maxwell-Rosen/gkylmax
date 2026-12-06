@@ -237,7 +237,10 @@ create_ctx(void)
     .is_static_field = true,
     .orbit_average = {
       .enabled = true, .distribute_source = true,
-      .frequency = GK_POA_BEAM_ORBIT_FREQUENCY, .num_energy_nodes = 16,
+      .frequency = GK_POA_BEAM_ORBIT_FREQUENCY, .num_energy_nodes = GK_POA_BEAM_ORBIT_ENERGY_NODES,
+#ifdef GK_POA_BEAM_QUADRATIC_ENERGY_KNOTS
+      .quadratic_energy_knots = true,
+#endif
     },
 #else
     .is_static_field = GK_POA_BEAM_ZERO_POTENTIAL,

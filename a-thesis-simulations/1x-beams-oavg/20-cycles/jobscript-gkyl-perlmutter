@@ -1,6 +1,6 @@
 #!/bin/bash -l
 
-#SBATCH -J 1x-beams-cycle-study-10-cycles
+#SBATCH -J 1x-beams-oavg-20-cycles
 #SBATCH -A m4487
 #SBATCH -q regular
 #SBATCH -N 2

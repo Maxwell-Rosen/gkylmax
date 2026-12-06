@@ -27,6 +27,10 @@
 #define GK_POA_BEAM_ENERGY_EV 25000
 #endif
 
+#ifndef GK_POA_BEAM_ORBIT_ENERGY_NODES
+#define GK_POA_BEAM_ORBIT_ENERGY_NODES 16
+#endif
+
 // Configuration and velocity grid sizes.
 #ifndef GK_POA_BEAM_NZ
 #define GK_POA_BEAM_NZ 400
