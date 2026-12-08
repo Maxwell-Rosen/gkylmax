@@ -21,8 +21,6 @@
 #SBATCH -t 24:00:00
 
 #.Mail is sent to you when the job starts and when it terminates or aborts.
-#SBATCH --mail-user=mhrosen@pppl.gov
-#SBATCH --mail-type=ALL
 num_gpu=8
 
 module load PrgEnv-gnu/8.6.0
