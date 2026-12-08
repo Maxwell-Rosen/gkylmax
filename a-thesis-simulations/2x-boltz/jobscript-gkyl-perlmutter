@@ -3,10 +3,10 @@
 #SBATCH -J 2x-boltz
 #SBATCH -A m4487
 #SBATCH -q regular
-#SBATCH -N 2
-#SBATCH --ntasks 8
+#SBATCH -N 4
+#SBATCH --ntasks 16
 #SBATCH --constraint gpu
-#SBATCH --gpus 8
+#SBATCH --gpus 16
 #SBATCH -t 48:00:00
 #SBATCH --mail-user=mhrosen@pppl.gov
 #SBATCH --mail-type=ALL

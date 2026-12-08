@@ -1,13 +1,13 @@
 #!/bin/bash -l
 
-#SBATCH -J poa-a-10e-3
+#SBATCH -J poa-a-0,1e-3
 #SBATCH -A m4487
 #SBATCH -q regular
 #SBATCH -N 2
 #SBATCH --ntasks 8
 #SBATCH --constraint gpu
 #SBATCH --gpus 8
-#SBATCH -t 16:00:00
+#SBATCH -t 24:00:00
 #SBATCH --mail-user=mhrosen@pppl.gov
 #SBATCH --mail-type=ALL
 

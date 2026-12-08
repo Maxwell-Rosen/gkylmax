@@ -1,0 +1,124 @@
+\documentclass[10pt]{article}
+\usepackage[margin=0.82in]{geometry}
+\usepackage{graphicx,booktabs,amsmath,xcolor,microtype}
+\usepackage[T1]{fontenc}
+\usepackage[hidelinks]{hyperref}
+\graphicspath{{comparison-assets/}}
+\setlength{\parindent}{0pt}\setlength{\parskip}{5pt}
+\definecolor{ink}{HTML}{194C61}
+\newcommand{\head}[1]{\par{\large\bfseries\color{ink}#1}\par}
+\newcommand{\fig}[2]{\begin{center}\includegraphics[width=#1\linewidth]{#2}\end{center}}
+\newcommand{\captionline}[1]{{\small #1}\par}
+\begin{document}
+{\color{ink}\LARGE\bfseries Cross-machine reproducibility of the 1x beams run}\par
+{\large Perlmutter and Stellar AI \hfill 7 December 2026}
+
+\head{The bulk solution agrees closely. Two local solver quantities differ by several percent.}
+At the common endpoint, $t=0.50015$ s, the relative $L_2$ differences in the saved ion distribution, electron distribution, and electrostatic potential are $2.92\times10^{-9}$, $9.77\times10^{-10}$, and $2.32\times10^{-9}$. The final integrated ion number differs by $+1.02\times10^{-9}$ and the integrated ion Hamiltonian by $-1.27\times10^{-9}$, as fractions of the Perlmutter results.
+
+The ion CFL frequency and the multiplier applied to the ion distribution time derivative show a spatially coherent discrepancy. Their largest final cell differences reach 6.04\% and 6.44\% of their respective Perlmutter peaks. Almost all of the squared difference lies beside internal Perlmutter subdomain boundaries. The pattern appears by the first evolved output and persists at exact-time phase endpoints. Its location warrants investigating the calculation and output of these quantities across ranks. The archives alone cannot identify the cause or which run is more accurate.
+
+\head{Run identity and controls}
+The logs print identical plasma, geometry, grid, source and time-control parameter blocks. Both use 400 configuration cells, $64\times32$ ion velocity cells, $8\times8$ electron velocity cells, and polynomial order one. Both print $T_{e0}=940$ eV, $T_{i0}=8361.23$ eV, $n_0=3\times10^{19}\ {\rm m}^{-3}$ and the same 11-phase schedule. Five long OAP intervals span 0.5 s in total. Six short FDP intervals span another $150\,\mu$s. All 76 principal frames, including the initial state, are present.
+
+\begin{center}\small
+\begin{tabular}{@{}p{.17\linewidth}p{.37\linewidth}p{.38\linewidth}@{}}\toprule
+ & Perlmutter ($P$) & Stellar AI ($S$)\\\midrule
+Archive & \texttt{1x-beams} & \texttt{from-stellar-ai/1x-beams-update}\\
+Completed trajectory & 16 GPU ranks with 16 spatial cuts. Loaded frame 0, then resumed from 47 after job interruption. & \texttt{./sim -g}, one GPU rank, fresh start. Earlier 8-rank job ended out of memory.\\
+Output provenance & \texttt{ab26696bdf07}. Frame 0 ion file has four spatial ranges. Later sampled files have 16. & \texttt{ab26696bdf07+}. Single-range ion output. Local build differences remain unresolved.\\
+Dependency records & CUDA 13.0 include paths & CUDA 13.3 include paths\\\bottomrule
+\end{tabular}
+\end{center}
+The archived \texttt{sim.c} files differ in conditional OAP positivity and orbit-average options, including the energy-node setting. The Perlmutter source timestamp postdates its executable. The printed inputs and numerical initial state provide stronger evidence of a common case than the present source files alone. Hardware, decomposition, restart history and build differences vary together.
+
+\newpage
+\head{Evolution of the saved solution}
+For each matched snapshot, postgkyl assembles distributed ranges into common global cell order. We check array shape, grid coordinates, basis, order, component count and frame ID. For arrays $P$ and $S$, the reported measures are
+\[
+ R_2=\frac{\|S-P\|_2}{\|P\|_2},\qquad
+ R_\infty=\frac{\max|S-P|}{\max|P|}.
+\]
+These discrete norms use all saved cells and coefficients. For a scalar modal field on the uniform computational grid, orthonormality makes $R_2$ the relative computational-space integral norm. For the distributions it measures the stored Jacobian-weighted quantity. A zero pair has error zero. For arrays containing multiple physical quantities, combined norms can emphasize the channel with the largest numerical scale.
+
+\begin{center}\small
+\begin{tabular}{lrrrrr}\toprule
+Quantity & Initial $R_2$ & Largest $R_2$ & Frame & Final $R_2$ & Final $R_\infty$\\\midrule
+\input{comparison-assets/state-rows}
+\end{tabular}
+\end{center}
+\fig{.86}{frames}
+\captionline{\textbf{Figure 1.} Native snapshot differences. Shading marks FDP intervals. The dotted line marks the frame-47 restart. Equal frame spacing expands the short FDP intervals. Unshaded OAP intervals last 0.1 s apiece.}
+
+The largest ion-distribution and potential discrepancies occur at frame 18 in the second FDP interval, before the frame-47 restart. Across frames 47 to 48 the ion $R_2$ changes from $3.62\times10^{-9}$ to $5.20\times10^{-9}$ while potential $R_2$ falls from $3.63\times10^{-8}$ to $9.10\times10^{-9}$. Both remain small through frame 75.
+
+\newpage
+\head{Where the local discrepancy occurs}
+\fig{.94}{interfaces}
+\captionline{\textbf{Figure 2.} Final-time differences. Each point takes the largest absolute discrepancy over all velocity cells at that spatial index, divided by the global Perlmutter peak of the quantity. Dotted lines mark the 15 internal boundaries of the $400/16=25$-cell spatial decomposition.}
+
+The two-sided neighborhood of these boundaries occupies 30 of 400 spatial cells. At frame 75 it contains over 99.999999\% of the squared discrepancy of each quantity. Outside that neighborhood the largest gaps are $3.63\times10^{-8}$ and $1.66\times10^{-8}$ of the reference peaks. The largest CFL gap is at zero-based $(i_z,i_{v_\parallel},i_\mu)=(249,11,2)$ and the largest multiplier gap is at $(249,10,2)$. The global maximum CFL frequencies themselves are $1{,}954{,}963{,}288$ and $1{,}954{,}963{,}361\ {\rm s}^{-1}$ ($P$, $S$).
+
+\begin{center}\small
+\begin{tabular}{lrrrrr}\toprule
+Peak gap as \% of $P$ peak & Frame 0 & Frame 1 & Frame 10 & Frame 47 & Frame 75\\\midrule
+Ion CFL frequency & 0.0461 & 4.670 & 4.727 & 6.140 & 6.043\\
+Ion time-derivative multiplier & 0 & 4.649 & 6.434 & 6.444 & 6.442\\\bottomrule
+\end{tabular}
+\end{center}
+At frame 75 the multiplier discrepancy exceeds 1\% of its reference peak in 1,449 of 819,200 phase-space cells. Those cells contain only $4.12\times10^{-14}$ of the squared coefficient norm of the Perlmutter ion distribution. For the CFL rate the corresponding figures are 2,386 cells and $5.75\times10^{-8}$. This concentration in low-amplitude cells helps explain how a large local discrepancy can coexist with close distribution norms.
+
+A discriminating test would repeat a short run on one machine with an identical executable, initial checkpoint and output times, changing only the rank count. If peaks move with the cuts, compare interface and ghost-cell values immediately before CFL evaluation, multiplier construction and diagnostic output. This would help distinguish decomposition effects from build and restart differences.
+
+\newpage
+\head{Potential, density and time alignment}
+\fig{.95}{profiles}
+\captionline{\textbf{Figure 3.} Spatial cell averages at frame 18 ($t\simeq0.200024$ s). Top panels overlay both runs. Lower panels show signed differences in volts and density units ($\mathrm{m}^{-3}$). Each average is the constant modal coefficient divided by $\sqrt{2}$.}
+
+The largest absolute potential difference between cell averages at this frame is 9.14 mV. The corresponding peak over all modal coefficients is 0.0129 in coefficient units. Figure 3 resolves the residual on a separate axis so that overlapping profiles do not conceal it.
+
+Frames are paired by index after comparing their recorded times. The largest principal-frame time offset is $5.55\times10^{-11}$ s (frame 24). At frame 18 the offset is $1.34\times10^{-11}$ s. Frames 0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50 and 75 have exactly equal times. Interior snapshot errors include the effect of the time offset. Temporal interpolation between sparse phase-space snapshots could introduce a larger error, so the comparisons retain their native values.
+
+For scalar histories we linearly interpolate Stellar values onto Perlmutter times inside common support and compare each component independently. In the ion-number history the largest offset between corresponding samples is $5.11\times10^{-10}$ s, reaching 1.72\% of local sample spacing. Matching by row gives a maximum difference of $8.87\times10^{11}$ particles. Time alignment reduces it to $4.67\times10^{10}$. Endpoint comparisons require no interpolation. History norms give equal weight to saved values, including the densely sampled short phases. Interpolation and adaptive sampling limit inference about sub-sample extrema.
+
+\newpage
+\head{Integrated observables and small denominators}
+\fig{.87}{histories}
+\captionline{\textbf{Figure 4.} Integrated ion number and Hamiltonian (stored units), with signed time-aligned differences normalized to the Perlmutter peak. The horizontal coordinate maps physical time linearly between adjacent frame times. Shading and restart marker follow Figure 1.}
+
+\begin{center}\small
+\begin{tabular}{lrrr}\toprule
+Time-aligned series & Samples compared & $R_2$ & $R_\infty$\\\midrule
+\input{comparison-assets/history-rows}
+\end{tabular}
+\end{center}
+The electron integrated parallel first moment changes sign between runs at the endpoint. Over the history its peak difference is $3.86\times10^{10}$ in stored units. Expressing each native sample as a mean velocity $M_1/M_0$ gives a maximum paired difference of $1.08\times10^{-9}\ {\rm m/s}$ against a printed thermal speed of $1.29\times10^7\ {\rm m/s}$. Cancellation makes a ratio relative to net momentum poorly conditioned. Final integrated ion momentum likewise changes from $2.10\times10^{-13}$ to $6.14\times10^{-13}$ in stored units.
+
+\newpage
+\head{Audit coverage}
+The archive contains 2,462 Perlmutter and 2,446 Stellar Gkeyll files. All 2,446 shared files were decoded and compared, including 2,385 numbered snapshot pairs, 50 static arrays and 11 time histories. All compared values were finite. The largest relative $L_2$ difference among static arrays is $1.64\times10^{-14}$. Eight ion source quantities have additional Perlmutter snapshots at frames 1 and 48, immediately after the two restart points. Their absence on Stellar constrains source-snapshot coverage.
+
+\head{Other discrepancies}
+The largest whole-array snapshot $R_2$ is 1.70 for source $M_1$ at frame 0. The absolute coefficient gap is $3.66\times10^{11}$. Dividing by the source $M_0$ peak yields a velocity scale of $4.15\times10^{-10}$ m/s, versus the printed ion thermal speed of $6.31\times10^5$ m/s. The underlying source distribution agrees to $1.03\times10^{-15}$ in $R_2$. Likewise the integrated source momentum has $R_2=1.60$ but a peak absolute gap of $2.52\times10^{-16}$. Both ratios are sensitive to cancellation.
+
+Across all frames the maximum CFL and multiplier $R_\infty$ values are 6.20\% and 6.45\%. The corresponding maximum $R_2$ values are $2.09\times10^{-3}$ and $1.71\times10^{-3}$. The ion time derivative itself peaks at $R_2=1.29\times10^{-4}$ at frame 18. The upper and lower integrated particle-loss histories have $R_\infty$ of $1.49\times10^{-8}$ and $7.68\times10^{-9}$. For signed time-derivative momentum diagnostics, $R_2$ reaches 0.024 for $\dot f$ and 0.030 for $\dot{\bar f}$. The corresponding absolute peak gaps are $7.57\times10^{-5}$ and $4.41\times10^{-6}$ in stored units.
+
+The 1-D moment channels are also compared individually (\texttt{moment\_components.csv}). At frame 18 the Hamiltonian component of the ion $\dot f$ moments reaches $R_2=2.15\times10^{-3}$, and the perpendicular thermal-speed-squared component of the ion bi-Maxwellian moments reaches $1.05\times10^{-6}$. Electron Maxwellian drift has a peak framewise $R_2$ of 1.52, with an absolute coefficient gap of only $1.13\times10^{-8}$ m/s at that frame.
+
+\head{Evidence and regeneration}
+Primary evidence comes from \texttt{zzim-*.gkyl}, \texttt{sim.c}, \texttt{sim.d}, \texttt{sim.paths}, and \texttt{zzim-stat.json} in each archive, Perlmutter's \texttt{interactive-run.log}, and Stellar's \texttt{slurm-78336.out} and \texttt{slurm-78836.out}. Perlmutter's final statistics cover its last invocation. Its step count and Stellar's full-run count span different intervals.
+
+The numerical audit is in \texttt{comparison-assets/metrics.csv}, one row per shared spatial file or history channel, with absolute peak gap, Perlmutter peak, relative norms, sample or coefficient count, time offset, and nonfinite counts. For snapshots \texttt{tP,tS} are the two native timestamps. For histories they give the first and last compared Perlmutter times. \texttt{interface\_metrics.csv} records the spatial localization tests and \texttt{unpaired.txt} lists unmatched names.
+
+From the Stellar archive, use a Python environment with postgkyl, NumPy, pandas and Matplotlib, then compile the LaTeX source.
+\begin{verbatim}
+export OPENBLAS_NUM_THREADS=1
+python comparison-assets/compare.py
+python comparison-assets/localize.py
+python comparison-assets/components.py
+python comparison-assets/figures.py
+python comparison-assets/tables.py
+pdflatex machine-comparison.tex
+\end{verbatim}
+These results characterize one pair of trajectories at the saved resolution. No application-specific acceptance tolerance or independent convergence study was supplied.
+\end{document}

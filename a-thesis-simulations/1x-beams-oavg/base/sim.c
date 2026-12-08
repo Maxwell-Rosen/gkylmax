@@ -4,4 +4,4 @@
 #define GK_POA_BEAM_ORBIT_FREQUENCY 1e20
 #define GK_POA_BEAM_QUADRATIC_ENERGY_KNOTS
 #define GK_POA_BEAM_ORBIT_ENERGY_NODES 96
-#include "../1x-beams/sim.c"
+#include "../../1x-beams/sim.c"

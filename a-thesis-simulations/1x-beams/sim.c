@@ -231,12 +231,20 @@ create_ctx(void)
   const double alpha_oap = GK_POA_BEAM_ALPHA_OAP;
   const double tau_oap = GK_POA_BEAM_TAU_OAP;
   const int num_frames_oap = GK_POA_BEAM_NUM_FRAMES_OAP;
+  struct gkyl_gyrokinetic_positivity oap_positivity = phase_positivity;
+#ifdef GK_POA_BEAM_OAP_POSITIVITY_SHIFT
+  oap_positivity.type = GKYL_GK_POSITIVITY_SHIFT;
+  oap_positivity.write_diagnostics = true;
+#endif
   const struct gk_poa_phase_params oap = {
     .phase = GK_POA_OAP,
 #ifdef GK_POA_ENABLE_ORBIT_AVERAGE
     .is_static_field = true,
     .orbit_average = {
       .enabled = true, .distribute_source = true,
+#ifdef GK_POA_BEAM_ORBIT_POSITIVITY
+      .positivity = true,
+#endif
       .frequency = GK_POA_BEAM_ORBIT_FREQUENCY, .num_energy_nodes = GK_POA_BEAM_ORBIT_ENERGY_NODES,
 #ifdef GK_POA_BEAM_QUADRATIC_ENERGY_KNOTS
       .quadratic_energy_knots = true,
@@ -249,7 +257,7 @@ create_ctx(void)
     .duration = tau_oap,
     .ion = {
       .alpha = alpha_oap,
-      .positivity = phase_positivity,
+      .positivity = oap_positivity,
       .fdot = { .num_multipliers = 1 + GK_POA_BEAM_DILATE_OAP, .multiplier = { loss_cone, oap_time_dilation } },
     },
   };
