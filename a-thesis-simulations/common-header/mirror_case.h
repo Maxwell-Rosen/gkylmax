@@ -25,12 +25,18 @@ static void configure_case(struct gk_mirror_ctx *ctx, struct gkyl_gyrokinetic_sp
   struct gkyl_gyrokinetic_species *elc, struct gkyl_gyrokinetic_field *field);
 
 static void
+map_nonuniform_velocity(const double *vc, double *vp, double vpar_max, double mu_max)
+{
+  const double b = 1.4, cmu = vc[1];
+  vp[0] = vpar_max*tan(vc[0]*b)/tan(b);
+  vp[1] = mu_max * (cmu < 0.2 ? 0.04 * cmu : cmu * cmu * cmu);
+}
+
+static void
 mapc2p_vel_ion(double t, const double *vc, double *vp, void *context)
 {
   const struct gk_mirror_ctx *ctx = context;
-  const double b = 1.4, transition = 0.2;
-  vp[0] = ctx->vpar_max_ion*tan(vc[0]*b)/tan(b);
-  vp[1] = ctx->mu_max_ion * (vc[1] < transition ? transition*transition*vc[1] : pow(vc[1],3));
+  map_nonuniform_velocity(vc, vp, ctx->vpar_max_ion, ctx->mu_max_ion);
 }
 
 static void
@@ -38,9 +44,7 @@ mapc2p_vel_elc(double t, const double *vc, double *vp, void *context)
 {
   const struct gk_mirror_ctx *ctx = context;
   if (GK_POA_KINETIC_ELC) {
-    const double b = 1.4;
-    vp[0] = ctx->vpar_max_elc*tan(vc[0]*b)/tan(b);
-    vp[1] = ctx->mu_max_elc*pow(vc[1],1.5);
+    map_nonuniform_velocity(vc, vp, ctx->vpar_max_elc, ctx->mu_max_elc);
   } else {
     vp[0] = ctx->vpar_max_elc*vc[0];
     vp[1] = ctx->mu_max_elc*pow(vc[1],4);

@@ -16,6 +16,10 @@
 #include <rt_arg_parse.h>
 #include "poa_restart.h"
 
+#ifndef GK_POA_DYNAMIC_OAP_LOSS_CONE
+#define GK_POA_DYNAMIC_OAP_LOSS_CONE 1
+#endif
+
 // State of the pseudo orbit-averaged integrator.
 enum gk_poa_state {
   GK_POA_NONE = 0, // Haven't started.
@@ -348,9 +352,12 @@ configure_phase(gkyl_gyrokinetic_app *app, const struct gk_poa_phase_params *pha
     gkyl_gyrokinetic_app_reset_species_collisionless(app, time, names[s], collisionless);
     struct gkyl_gyrokinetic_fdot_multiplier fdot = p->fdot;
     for (int i = 0; i < fdot.num_multipliers; ++i) {
-      fdot.multiplier[i].is_static = true;
-      gkyl_gyrokinetic_app_cout(app, stdout, "  %s fdot multiplier %d: %s\n",
-        names[s], i+1, fdot_multiplier_type_to_str(fdot.multiplier[i].type));
+      struct gkyl_gyrokinetic_fdot_multiplier_comp *component = &fdot.multiplier[i];
+      component->is_static = !(GK_POA_DYNAMIC_OAP_LOSS_CONE && phase->phase == GK_POA_OAP &&
+        component->type == GKYL_GK_FDOT_MULTIPLIER_LOSS_CONE);
+      gkyl_gyrokinetic_app_cout(app, stdout, "  %s fdot multiplier %d: %s (%s)\n",
+        names[s], i+1, fdot_multiplier_type_to_str(component->type),
+        component->is_static ? "static" : "dynamic");
     }
     gkyl_gyrokinetic_app_reset_species_fdot_multiplier(app, time, names[s], fdot);
     gkyl_gyrokinetic_app_reset_species_positivity(app, time, names[s], p->positivity);
