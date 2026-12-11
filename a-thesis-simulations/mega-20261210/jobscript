@@ -1,0 +1,15 @@
+#!/bin/bash -l
+#SBATCH -J thesis-mega
+#SBATCH -A m4487
+#SBATCH -q regular
+#SBATCH -C gpu
+#SBATCH -N 12
+#SBATCH --ntasks-per-node=4
+#SBATCH --gpus-per-node=4
+#SBATCH -t 24:00:00
+#SBATCH --no-requeue
+#SBATCH -o mega-%j.out
+set -eo pipefail
+cd "$SLURM_SUBMIT_DIR"
+source ../common-header/cluster-env.sh perlmutter
+exec python3 -u workers.py
